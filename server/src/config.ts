@@ -36,6 +36,7 @@ const ConfigSchema = z.object({
   maxFileSizeMb: z.coerce.number().positive().default(10),
   maxFilesPerBatch: z.coerce.number().int().positive().default(20),
   maxCaseSizeMb: z.coerce.number().positive().default(50),
+  ingestionConcurrency: z.coerce.number().int().min(1).max(8).default(2),
   aiTimeoutMs: z.coerce.number().int().positive().default(25000),
   evalPacingMs: z.coerce.number().int().min(0).default(1500),
   uploadsDir: z
@@ -69,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxFileSizeMb: env.MAX_FILE_SIZE_MB,
     maxFilesPerBatch: env.MAX_FILES_PER_BATCH,
     maxCaseSizeMb: env.MAX_CASE_SIZE_MB,
+    ingestionConcurrency: env.INGESTION_CONCURRENCY,
     aiTimeoutMs: env.AI_TIMEOUT_MS,
     evalPacingMs: env.EVAL_PACING_MS,
     uploadsDir: env.UPLOADS_DIR,

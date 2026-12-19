@@ -9,9 +9,11 @@ import { CaseRepository } from '../src/cases/repository.js';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db/pool.js';
 import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
+import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
 import { buildFtsQuery } from '../src/retrieval/hybrid.js';
 import { RetrievalRepository } from '../src/retrieval/repository.js';
+import { buildTestPdf } from './pdf-fixture.js';
 
 const RUN_LIVE = process.env.RUN_LIVE_DB_TESTS === 'true';
 
@@ -69,17 +71,32 @@ describe.skipIf(!RUN_LIVE)('Task 2.4 — Live Neon PostgreSQL Hybrid Retrieval I
       '2026-10-14 22:14:09 EXIT Badge #4418 East Lab Door (Marcus Vance)',
     ].join('\n');
 
+    const pdfReport = buildTestPdf([
+      'Meridian Lab Incident Report Page 1: After-hours entry investigated.',
+      'Meridian Lab Incident Report Page 2: Magnetic lock scratches observed at rear entry.',
+    ]);
+    const witnessMd = Buffer.from('# Witness Statement\n\nElena saw Marcus Vance leave around 21:30.\n', 'utf8');
+
     const upA = await request(app)
       .post(`/cases/${caseAId}/documents`)
-      .attach('files', Buffer.from(forensicLog, 'utf8'), 'badge_access.txt')
+      .attach('files', Buffer.from(forensicLog, 'utf8'), 'badge_access.log')
+      .attach('files', pdfReport, 'incident_report.pdf')
+      .attach('files', witnessMd, 'witness_elena.md')
       .expect(201);
-    expect(upA.body.results[0].status).toBe('INDEXED');
+    expect(upA.body.results.every((r: { status: string }) => r.status === 'QUEUED')).toBe(true);
 
     const upB = await request(app)
       .post(`/cases/${caseBId}/documents`)
       .attach('files', Buffer.from('Cafeteria order: 50 paper cups delivered Tuesday.', 'utf8'), 'cafeteria.txt')
       .expect(201);
-    expect(upB.body.results[0].status).toBe('INDEXED');
+    expect(upB.body.results[0].status).toBe('QUEUED');
+
+    await (app.locals.ingestionQueue as IngestionQueue).waitForIdle();
+
+    const docsA = await request(app).get(`/cases/${caseAId}/documents`).expect(200);
+    expect(docsA.body.documents.every((d: { status: string }) => d.status === 'INDEXED')).toBe(true);
+    const pdfDoc = docsA.body.documents.find((d: { filename: string }) => d.filename === 'incident_report.pdf');
+    expect(pdfDoc.page_count).toBe(2);
 
     // 3. Verify real PostgreSQL tsvector('simple') FTS matches all 4 exact forensic tokens in Case A
     for (const tokenQuery of ['Badge #4418', '22:14:09', '192.168.1.44', 'ERR_5042']) {

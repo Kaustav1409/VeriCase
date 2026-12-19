@@ -8,6 +8,7 @@ import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
 import { chunkPlainText } from '../src/ingestion/chunker.js';
+import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { buildUserPrompt } from '../src/llm-adapter/gemini.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
 import type { LlmProvider } from '../src/llm-adapter/types.js';
@@ -100,8 +101,15 @@ function createInMemoryPool(): Pool {
   ): Promise<QueryResult<T>> {
     const sql = text.replace(/\s+/g, ' ').trim();
 
-    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.startsWith('SELECT pg_advisory_xact_lock')) {
       return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
+    }
+
+    if (sql.startsWith('SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes')) {
+      const total = [...docs.values()]
+        .filter((d) => d.case_id === String(params[0]))
+        .reduce((acc, d) => acc + d.size_bytes, 0);
+      return { rows: [{ total_bytes: String(total) } as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
 
     if (sql.startsWith('INSERT INTO cases')) {
@@ -398,7 +406,8 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
       .post(`/cases/${caseAId}/documents`)
       .attach('files', Buffer.from(logContent, 'utf8'), 'badge_access.txt')
       .expect(201);
-    expect(uploadRes.body.results[0].status).toBe('INDEXED');
+    expect(uploadRes.body.results[0].status).toBe('QUEUED');
+    await (app.locals.ingestionQueue as IngestionQueue).waitForIdle();
 
     // 3. Exact forensic queries (Badge #4418, IP, ERR_5042, 22:14:09)
     const askRes = await request(app)
@@ -426,6 +435,7 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
       .post(`/cases/${caseBId}/documents`)
       .attach('files', Buffer.from('Routine cafeteria inventory report: 40 coffee mugs.', 'utf8'), 'cafeteria.txt')
       .expect(201);
+    await (app.locals.ingestionQueue as IngestionQueue).waitForIdle();
 
     const isolatedAsk = await request(app)
       .post(`/cases/${caseBId}/ask`)
@@ -461,6 +471,7 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
       .post(`/cases/${caseId}/documents`)
       .attach('files', Buffer.from(adversarial, 'utf8'), 'adversarial_email.txt')
       .expect(201);
+    await (app.locals.ingestionQueue as IngestionQueue).waitForIdle();
 
     // Verify evidence prompt wraps untrusted document text inside <evidence_document> tags
     const promptPreview = buildUserPrompt({
