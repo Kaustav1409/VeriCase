@@ -84,11 +84,11 @@ export class DocumentRepository {
   ): Promise<void> {
     await this.db.query(
       `UPDATE documents
-       SET status = $3,
-           error_message = COALESCE($4, error_message),
-           segment_count = COALESCE($5, segment_count),
-           page_count = COALESCE($6, page_count),
-           indexed_at = CASE WHEN $3 = 'INDEXED' THEN NOW() ELSE indexed_at END
+       SET status = $3::varchar,
+           error_message = COALESCE($4::text, error_message),
+           segment_count = COALESCE($5::int, segment_count),
+           page_count = COALESCE($6::int, page_count),
+           indexed_at = CASE WHEN $3::varchar = 'INDEXED' THEN NOW() ELSE indexed_at END
        WHERE case_id = $1 AND document_id = $2`,
       [
         caseId,

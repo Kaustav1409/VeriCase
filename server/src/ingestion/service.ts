@@ -67,9 +67,9 @@ export class IngestionService {
                embedding, embedding_model_id, tsv
              )
              VALUES (
-               $1, $2, $3, $4, $5,
+               $1, $2, $3, $4, $5::text,
                $6, $7, $8, $9, $10,
-               $11::vector, $12, to_tsvector('simple', $5)
+               $11::vector, $12, to_tsvector('simple', $5::text)
              )`,
             [
               segId,

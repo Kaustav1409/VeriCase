@@ -1,19 +1,7 @@
 import { toPgVector, type DbExecutor } from '../db/pool.js';
+import type { FtsCandidate, VectorCandidate } from './hybrid.js';
 
-export interface RetrievedSegment {
-  segment_id: string;
-  case_id: string;
-  document_id: string;
-  filename: string;
-  chunk_index: number;
-  content: string;
-  page_number: number | null;
-  line_start: number | null;
-  line_end: number | null;
-  char_start: number;
-  char_end: number;
-  similarity: number;
-}
+export type RetrievedSegment = VectorCandidate;
 
 export class RetrievalRepository {
   constructor(private readonly db: DbExecutor) {}
@@ -25,9 +13,9 @@ export class RetrievalRepository {
   async searchByVector(
     caseId: string,
     queryVector: number[],
-    topK: number,
-  ): Promise<RetrievedSegment[]> {
-    const res = await this.db.query<RetrievedSegment>(
+    limit: number,
+  ): Promise<VectorCandidate[]> {
+    const res = await this.db.query<VectorCandidate>(
       `SELECT
          s.segment_id,
          s.case_id,
@@ -48,7 +36,51 @@ export class RetrievalRepository {
          AND d.status = 'INDEXED'
        ORDER BY s.embedding <=> $2::vector ASC
        LIMIT $3`,
-      [caseId, toPgVector(queryVector), topK],
+      [caseId, toPgVector(queryVector), limit],
+    );
+    return res.rows;
+  }
+
+  /**
+   * Case-scoped PostgreSQL full-text search using the 'simple' config + GIN index.
+   * Parameterized websearch_to_tsquery prevents syntax errors or SQL injection.
+   */
+  async searchByFullText(
+    caseId: string,
+    ftsQuery: string,
+    limit: number,
+  ): Promise<FtsCandidate[]> {
+    const trimmed = ftsQuery.trim();
+    if (!trimmed) return [];
+
+    const res = await this.db.query<FtsCandidate>(
+      `WITH q AS (
+         SELECT websearch_to_tsquery('simple', $2) AS query
+       )
+       SELECT
+         s.segment_id,
+         s.case_id,
+         s.document_id,
+         d.filename,
+         s.chunk_index,
+         s.content,
+         s.page_number,
+         s.line_start,
+         s.line_end,
+         s.char_start,
+         s.char_end,
+         ts_rank(s.tsv, q.query)::float AS fts_rank
+       FROM segments s
+       INNER JOIN documents d
+         ON d.document_id = s.document_id AND d.case_id = s.case_id
+       CROSS JOIN q
+       WHERE s.case_id = $1
+         AND d.status = 'INDEXED'
+         AND q.query <> ''::tsquery
+         AND s.tsv @@ q.query
+       ORDER BY fts_rank DESC, s.chunk_index ASC
+       LIMIT $3`,
+      [caseId, trimmed, limit],
     );
     return res.rows;
   }

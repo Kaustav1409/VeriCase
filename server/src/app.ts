@@ -12,6 +12,7 @@ import type { EmbeddingProvider } from './embedding-adapter/types.js';
 import { IngestionService } from './ingestion/service.js';
 import type { LlmProvider } from './llm-adapter/types.js';
 import { RetrievalRepository } from './retrieval/repository.js';
+import { HybridRetrievalService } from './retrieval/service.js';
 
 export interface AppDeps {
   pool: Pool;
@@ -28,8 +29,9 @@ export function createApp(deps: AppDeps): Express {
   const caseRepo = new CaseRepository(deps.pool);
   const docRepo = new DocumentRepository(deps.pool);
   const retrievalRepo = new RetrievalRepository(deps.pool);
+  const hybridRetrieval = new HybridRetrievalService(retrievalRepo, deps.embedder, deps.cfg);
   const ingestion = new IngestionService(deps.pool, docRepo, deps.embedder, deps.cfg);
-  const answering = new AnsweringService(docRepo, retrievalRepo, deps.embedder, deps.llm, deps.cfg);
+  const answering = new AnsweringService(docRepo, hybridRetrieval, deps.llm, deps.cfg);
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -52,7 +54,7 @@ export function createApp(deps: AppDeps): Express {
     const status = typed.statusCode ?? 500;
     const errorId = typed.errorId ?? 'ERR-INTERNAL';
     const message =
-      status < 500 && typed.message
+      typed.errorId && typed.message
         ? typed.message
         : 'An unexpected server error occurred. Please try again.';
 

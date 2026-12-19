@@ -1,9 +1,14 @@
 import crypto from 'node:crypto';
+import { ZodError } from 'zod';
 import type { AppConfig } from '../config.js';
 import type { DocumentRepository } from '../documents/repository.js';
-import type { EmbeddingProvider } from '../embedding-adapter/types.js';
 import type { AnswerStatus, LlmProvider, NumberedEvidence } from '../llm-adapter/types.js';
-import type { RetrievedSegment, RetrievalRepository } from '../retrieval/repository.js';
+import {
+  shouldAbstainLayer1,
+  type HybridRetrievalResult,
+  type HybridSegment,
+} from '../retrieval/hybrid.js';
+import type { HybridRetrievalService } from '../retrieval/service.js';
 
 export interface CitationItem {
   citation_number: number;
@@ -36,7 +41,16 @@ export interface AskResponse {
   excerpts: ExcerptItem[];
 }
 
-export function formatLocation(seg: Pick<RetrievedSegment, 'page_number' | 'line_start' | 'line_end' | 'chunk_index'>): string {
+function makeAppError(message: string, statusCode: number, errorId: string): Error {
+  const err = new Error(message) as Error & { statusCode: number; errorId: string };
+  err.statusCode = statusCode;
+  err.errorId = errorId;
+  return err;
+}
+
+export function formatLocation(
+  seg: Pick<HybridSegment, 'page_number' | 'line_start' | 'line_end' | 'chunk_index'>,
+): string {
   if (seg.page_number !== null) {
     return `Page ${seg.page_number}`;
   }
@@ -51,8 +65,7 @@ export function formatLocation(seg: Pick<RetrievedSegment, 'page_number' | 'line
 export class AnsweringService {
   constructor(
     private readonly docRepo: DocumentRepository,
-    private readonly retrievalRepo: RetrievalRepository,
-    private readonly embedder: EmbeddingProvider,
+    private readonly hybridRetrieval: HybridRetrievalService,
     private readonly llm: LlmProvider,
     private readonly cfg: AppConfig,
   ) {}
@@ -60,33 +73,42 @@ export class AnsweringService {
   async ask(caseId: string, question: string): Promise<AskResponse> {
     const indexedCount = await this.docRepo.countIndexed(caseId);
     if (indexedCount === 0) {
-      const err = new Error('Upload and index at least one document before asking questions.');
-      (err as Error & { statusCode?: number; errorId?: string }).statusCode = 400;
-      (err as Error & { statusCode?: number; errorId?: string }).errorId = 'ERR-10';
-      throw err;
+      throw makeAppError(
+        'Upload and index at least one document before asking questions.',
+        400,
+        'ERR-10',
+      );
     }
 
-    const queryVec = await this.embedder.embedQuery(question);
-    const retrieved = await this.retrievalRepo.searchByVector(
-      caseId,
-      queryVec,
-      this.cfg.retrievalTopK,
-    );
+    let retrieval: HybridRetrievalResult;
+    try {
+      retrieval = await this.hybridRetrieval.retrieve(caseId, question);
+    } catch {
+      throw makeAppError(
+        'Unable to search case evidence right now. Please try again.',
+        503,
+        'ERR-06',
+      );
+    }
 
-    if (retrieved.length === 0) {
+    // Amendment A1 Layer-1 Abstention Gate (pre-LLM):
+    // Abstain ONLY when bestVectorSimilarity < VECTOR_MIN_SIM AND ftsMatchCount === 0 (or 0 segments).
+    if (shouldAbstainLayer1(retrieval, this.cfg.vectorMinSim)) {
       return {
         turn_id: crypto.randomUUID(),
         status: 'ABSTAINED',
-        answer_text: 'The uploaded case documents do not contain sufficient evidence to answer this question.',
-        uncertainty_notes: 'No relevant passages were found in the indexed documents.',
+        answer_text:
+          'The uploaded case documents do not contain sufficient evidence to answer this question.',
+        uncertainty_notes:
+          'No sufficiently relevant passages or matching forensic terms were found in the indexed case documents.',
         citations: [],
         excerpts: [],
       };
     }
 
     // Rule 2: LLM never sees DB IDs — build server-side map [1..K] -> segment
-    const segmentMap = new Map<number, RetrievedSegment>();
-    const numberedEvidence: NumberedEvidence[] = retrieved.map((seg, idx) => {
+    const segmentMap = new Map<number, HybridSegment>();
+    const numberedEvidence: NumberedEvidence[] = retrieval.segments.map((seg, idx) => {
       const num = idx + 1;
       segmentMap.set(num, seg);
       return {
@@ -97,11 +119,28 @@ export class AnsweringService {
       };
     });
 
-    const llmOut = await this.llm.generateGroundedAnswer({
-      question,
-      evidence: numberedEvidence,
-    });
+    let llmOut;
+    try {
+      llmOut = await this.llm.generateGroundedAnswer({
+        question,
+        evidence: numberedEvidence,
+      });
+    } catch (err) {
+      if (err instanceof ZodError || err instanceof SyntaxError) {
+        throw makeAppError(
+          'The AI returned an improperly formatted response and was blocked for safety. Please retry.',
+          502,
+          'ERR-08',
+        );
+      }
+      throw makeAppError(
+        'AI response service is temporarily unavailable. Please try again shortly.',
+        503,
+        'ERR-07',
+      );
+    }
 
+    // Layer-2 Abstention: retrieved passages were on-topic but lacked the specific fact asked
     if (llmOut.status === 'ABSTAINED') {
       return {
         turn_id: crypto.randomUUID(),
@@ -113,7 +152,7 @@ export class AnsweringService {
       };
     }
 
-    // Resolve cited numbers strictly through the server-side map for active caseId
+    // Server-side citation verification against active [1..K] map and caseId
     const uniqueNums = Array.from(new Set(llmOut.cited_numbers));
     const sentenceByNum = new Map<number, string>();
     for (const s of llmOut.supporting_sentences) {
@@ -126,10 +165,11 @@ export class AnsweringService {
     for (const num of uniqueNums) {
       const seg = segmentMap.get(num);
       if (!seg || seg.case_id !== caseId) {
-        const err = new Error('Response withheld because citations could not be verified against case documents.');
-        (err as Error & { statusCode?: number; errorId?: string }).statusCode = 422;
-        (err as Error & { statusCode?: number; errorId?: string }).errorId = 'ERR-09';
-        throw err;
+        throw makeAppError(
+          'Response withheld because citations could not be verified against case documents.',
+          422,
+          'ERR-09',
+        );
       }
       const supporting = sentenceByNum.get(num) ?? null;
       citations.push({
@@ -140,7 +180,7 @@ export class AnsweringService {
         page_number: seg.page_number,
         line_start: seg.line_start,
         line_end: seg.line_end,
-        relevance_score: seg.similarity,
+        relevance_score: seg.vectorSimilarity ?? seg.rrfScore,
         supporting_sentence: supporting,
       });
       excerpts.push({
@@ -155,10 +195,11 @@ export class AnsweringService {
     }
 
     if (citations.length === 0) {
-      const err = new Error('Response withheld because citations could not be verified against case documents.');
-      (err as Error & { statusCode?: number; errorId?: string }).statusCode = 422;
-      (err as Error & { statusCode?: number; errorId?: string }).errorId = 'ERR-09';
-      throw err;
+      throw makeAppError(
+        'Response withheld because citations could not be verified against case documents.',
+        422,
+        'ERR-09',
+      );
     }
 
     return {
