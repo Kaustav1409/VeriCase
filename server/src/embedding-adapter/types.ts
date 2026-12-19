@@ -1,0 +1,6 @@
+export interface EmbeddingProvider {
+  readonly modelId: string;
+  readonly dimensions: number;
+  embedDocuments(texts: string[]): Promise<number[][]>;
+  embedQuery(text: string): Promise<number[]>;
+}

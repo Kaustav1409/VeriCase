@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: vericase-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vericase
+      POSTGRES_PASSWORD: vericase
+      POSTGRES_DB: vericase
+    ports:
+      - "5432:5432"
+    volumes:
+      - vericase_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vericase -d vericase"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  vericase_pgdata:
