@@ -1,210 +1,178 @@
-# VeriCase — Final Product Requirements Document (PRD v2.0)
+# VeriCase — Product Requirements Document (PRD v2.1)
 
 | Field | Value |
 | :--- | :--- |
-| **Product** | VeriCase — AI-Powered Forensic Evidence Intelligence Platform |
-| **Event / Challenge** | DECODEP HACKDAY 2.0 — Official Problem **FOR06: ForensicQuery** |
-| **Version / Status** | **2.0 (Final, Build-Ready)** — Updated 2026-12-19 |
+| **Product Name** | VeriCase — AI-Powered Forensic Evidence Intelligence Platform |
+| **Event / Challenge** | DECODEP HACKDAY 2.0 — Official Problem **FOR06: ForensicQuery — Ask Questions Across Evidence** |
+| **Version** | **2.1 (Consolidated Single Source of Truth)** |
+| **Status** | Stabilized — Pending Owner Approval Before Step 2 |
+| **Last Updated** | 2026-12-19 |
+| **Related Specs** | [ARCHITECTURE.md](file:///d:/PROJECTS/VeriCase/docs/ARCHITECTURE.md) · [UI-FLOW.md](file:///d:/PROJECTS/VeriCase/docs/UI-FLOW.md) · [PRD-REVIEW-CHECKLIST.md](file:///d:/PROJECTS/VeriCase/docs/PRD-REVIEW-CHECKLIST.md) |
 | **Core Promise** | **Every answer is traceable to evidence. When evidence is insufficient, the system abstains instead of inventing facts.** |
 
----
-
-## 1. Key Changes in v2.0 (Build-Ready Scope)
-- **Tight MVP Scope**: Core MVP is strictly `FR-01`–`FR-16`, `FR-20`, plus two high-impact differentiators (`FR-21`, `FR-22`). History (`FR-17`), follow-ups (`FR-18`), and summaries (`FR-19`) are stretch only.
-- **Hybrid Search in MVP**: `pgvector` semantic search + Postgres `tsvector` full-text search merged via **Reciprocal Rank Fusion (RRF)** so exact forensic IDs (`Badge #4418`, error codes, timestamps) never fail.
-- **Two Judge-Facing Differentiators**:
-  1. **Verified Sentence-Level Highlighting (`FR-21`)** inside verbatim excerpts.
-  2. **Live `/eval` Scoreboard (`FR-22`)** running `EVAL-01`–`EVAL-12` against Case 042 in one click.
-- **Locked Tech Stack**: All open architecture decisions resolved (Section 4).
-- **Clear Slide vs. Build Boundary**: OCR, auth/RBAC, timelines, enterprise VPC, and SaaS pricing remain pitch-deck roadmap only—not hackathon build work.
+### Revision History
+| Version | Date | Summary of Changes |
+| :--- | :--- | :--- |
+| 1.0.0 | 2026-12-19 | Initial 25-section industry-standard PRD aligned with FOR06. |
+| 1.1.0 | 2026-12-19 | Strengthened alignment across all 6 hackathon evaluation criteria and added PDF export. |
+| 2.0.0 | 2026-12-19 | Tightened MVP scope, locked TypeScript + PostgreSQL + Gemini stack, added Hybrid Search, `FR-21` (Sentence Highlighting), `FR-22` (`/eval` Scoreboard), and Build Order. |
+| **2.1.0** | **2026-12-19** | **Consolidated Amendments A1–A7 into canonical PRD; added explicit Implemented vs. Planned status; documented duplicate PDF cleanup recommendation; linked `ARCHITECTURE.md` and `UI-FLOW.md`.** |
 
 ---
 
-## 2. Problem & Solution (FOR06)
+## 1. Problem Statement & Product Objective (FOR06)
 - **Official Problem (FOR06)**: *"Manually searching many reports, messages and logs takes significant time."*
 - **Official Suggested Features**: *"Build a retrieval-based AI assistant over fictional case documents; answer questions with citations, show relevant excerpts and abstain when evidence is insufficient."*
 - **Four Failure Modes Solved**:
-  1. **Cross-file fragmentation**: Facts for one question live across PDFs, logs, chats, and notes.
+  1. **Cross-file fragmentation**: Facts required for one question are spread across PDFs, logs, messages, and notes.
   2. **Vocabulary mismatch**: Keyword search misses synonyms (*"unauthorized entry"* vs. *"forced rear door"*).
   3. **Negative-search tax**: Proving a fact is absent manually requires reading every file.
-  4. **LLM hallucination**: General chatbots invent details and fabricate citations.
-- **Solution**: A case-isolated RAG web app over fictional case files returning grounded answers with backend-validated `[n]` citations, sentence-highlighted verbatim excerpts, conflict/partial disclosure, and explicit abstention when evidence is missing.
+  4. **LLM hallucination**: General chatbots invent details and fabricate citations instead of abstaining.
+- **Product Solution**: A case-isolated RAG web app over fictional case files returning grounded answers with server-validated `[n]` citations, sentence-highlighted verbatim excerpts, partial/conflicting disclosure, and explicit abstention when evidence is insufficient.
 
 ---
 
-## 3. Scope & Goals
+## 2. Goals & MoSCoW Scope
 
-### Goals
-- **G1**: Natural-language Q&A across all indexed documents in a case.
-- **G2**: 100% of rendered citations validated against active retrieved segments and `case_id`.
-- **G3**: Verbatim excerpts displayed beside the answer with the supporting sentence highlighted.
+### Primary Goals
+- **G1**: Natural-language Q&A across all indexed documents in a case workspace.
+- **G2**: 100% of rendered citations validated server-side against active retrieved segments and `case_id`.
+- **G3**: Verbatim excerpts displayed beside the answer with the verified supporting sentence highlighted.
 - **G4**: Explicit `ANSWERED`, `PARTIAL`, `CONFLICTING`, and `ABSTAINED` states.
-- **G5**: Zero cross-case leakage (`WHERE case_id = $1` on every query).
-- **G6**: Live, reproducible accuracy proof via `/eval` Scoreboard.
+- **G5**: Zero cross-case data leakage (`WHERE case_id = $1` on every query).
+- **G6**: Live, measurable evaluation proof via the `/eval` Scoreboard.
 
-### MoSCoW Scope
+### MoSCoW Scope (Frozen for Hackathon)
 | Tier | Capabilities |
 | :--- | :--- |
-| **Must (Core MVP)** | Case workspaces, multi-file upload & validation, extraction, provenance chunking, hybrid indexing (`pgvector` + `tsvector`), RRF hybrid retrieval, grounded LLM answers, Citation Validation Gate, Excerpt Inspector, 2-layer abstention, partial/conflicting states, document delete, error handling, one-click Case 042 loader. |
-| **Differentiators** | Verified sentence-level excerpt highlighting (`FR-21`), Live `/eval` Scoreboard (`FR-22`). *(Build immediately after vertical slice passes.)* |
-| **Stretch (If Time)** | Per-case Q&A history (`FR-17`), follow-up query rewrite (`FR-18`), cited case summary (`FR-19`). |
-| **Won't (Slides Only)** | OCR, audio/video, user auth/RBAC, timelines, entity graphs, exports, third-party connectors, real/sensitive data. |
+| **Must Have (Core MVP)** | Case workspaces (`FR-01`), multi-file upload & validation (`FR-02`, `FR-03`), live status tracking (`FR-04`), PDF/text/log extraction (`FR-05`), file-type chunking (`FR-06`), hybrid indexing (`FR-07`), hybrid RRF retrieval (`FR-08`), natural-language query input (`FR-09`), grounded LLM generation (`FR-10`), Citation Validation Gate (`FR-11`), Verbatim Excerpt Inspector (`FR-12`), 2-layer abstention (`FR-13`), partial/conflicting disclosure (`FR-14`), strict case isolation (`FR-15`), document list & delete (`FR-16`), standardized error handling (`FR-20`), one-click Case 042 sample loader. |
+| **MVP Differentiators** | Verified sentence-level highlighting (`FR-21`), Live `/eval` Scoreboard (`FR-22`). |
+| **Stretch (Only After All Must + `/eval` Pass)** | Per-case Q&A history (`FR-17`), follow-up query rewrite (`FR-18`), cited case summary (`FR-19`). |
+| **Won't Have (Slides / Roadmap Only)** | OCR for scanned PDFs, audio/video transcription, user auth/RBAC, automated timelines, entity graphs, PDF/MD exports, third-party connectors, real/sensitive evidence, legal verdicts. |
 
 ---
 
-## 4. Final Tech Stack (Locked)
+## 3. Consolidated Technical Amendments (A1–A7)
 
-| Layer | Selection | Rationale |
+All seven technical amendments are now formally part of the canonical PRD:
+
+### A1: Layer-1 Abstention Policy
+- Abstain **before** calling the LLM **only when BOTH conditions are true**:
+  1. Best vector cosine similarity is strictly below `VECTOR_MIN_SIM` (default `0.35`, tunable via `.env`).
+  2. PostgreSQL full-text search returned **zero matches**.
+- **Rule**: Never threshold on the Reciprocal Rank Fusion (RRF) score—RRF scores are rank-sum numbers (e.g., `~0.016–0.033`), not probabilities or cosine similarities.
+- **Layer-2 Abstention**: Even when Layer 1 passes (passages are topically related), the LLM must return `ABSTAINED` if the passages do not contain the specific fact asked.
+
+### A2: Hybrid Retrieval (`pgvector` + `tsvector` + RRF)
+- **Vector Retrieval**: Cosine similarity (`1 - (embedding <=> $query::vector)`) using `pgvector` HNSW index, hard-filtered by `WHERE s.case_id = $1 AND d.status = 'INDEXED'`.
+- **Full-Text Search**: Built with PostgreSQL `to_tsvector('simple', content)` + GIN index. Queried using `websearch_to_tsquery('simple', $query)` (or OR-joined normalized terms ranked by `ts_rank`) so exact forensic tokens—such as `Badge #4418`, IP addresses, error codes, and timestamps like `22:14:09`—are matched reliably.
+- **Reciprocal Rank Fusion (RRF)**: Merges vector rank list and full-text rank list via `score = 1 / (k + rank_vec) + 1 / (k + rank_fts)` (default `k = 60`), deduplicates overlapping chunks, and trims to `RETRIEVAL_TOKEN_BUDGET` (default `4500` tokens).
+- **Configurable Parameters** (`.env`, never hardcoded): `RETRIEVAL_TOP_K` (`10`), `RETRIEVAL_TOKEN_BUDGET` (`4500`), `VECTOR_MIN_SIM` (`0.35`).
+
+### A3: Gemini AI & Provider Abstraction
+- **Embedding Model**: `gemini-embedding-001` via `@google/genai`, with `outputDimensionality` set by `EMBEDDING_DIM` (default `768`, must be `<= 2000` for `pgvector` HNSW). Each stored segment records `embedding_model_id`.
+- **Generation Model**: `gemini-2.5-flash` via `@google/genai` with `responseMimeType: 'application/json'`, `responseJsonSchema`, and low temperature (`LLM_TEMPERATURE`, default `0.1`).
+- **Configurability**: Both models, dimensions, temperature, and `AI_TIMEOUT_MS` (`25000`) are loaded strictly from server `.env`.
+- **Offline Mock Providers**: Deterministic `MockEmbeddingProvider` and `MockLlmProvider` allow fast, offline unit and integration tests (`EMBEDDING_PROVIDER=mock`, `LLM_PROVIDER=mock`).
+- **Live Verification Requirement**: Passing mock tests does **not** prove live Gemini compatibility; real Gemini embedding + generation must be verified separately against a live `GEMINI_API_KEY` and real PostgreSQL database.
+
+### A4: File-Type-Specific Chunking (Tunable Defaults)
+- **Logs & Chats (`.log`, `.txt` chat exports)**: Split strictly on **line or message boundaries** (never mid-line) into **150–400 tokens** (`LOG_CHUNK_MIN_TOKENS`, `LOG_CHUNK_MAX_TOKENS`) with `10–20%` overlap.
+- **PDF & Markdown Documents (`.pdf`, `.md`)**: Split on **paragraph boundaries** into **400–800 tokens** (`CHUNK_MIN_TOKENS`, `CHUNK_MAX_TOKENS`) with `10–20%` overlap (`CHUNK_OVERLAP_RATIO`).
+- **Mandatory Provenance**: Every chunk stores `segment_id`, `case_id`, `document_id`, `chunk_index`, `page_number` (for PDFs) or `line_start`/`line_end` (for text/logs/md), `char_start`, `char_end`, and verbatim `content`. Empty/whitespace-only chunks are discarded.
+- *Note*: Token ranges are **tunable defaults**, not guaranteed optimal values; tune against the Case 042 `/eval` benchmark.
+
+### A5: Evaluation Framework (`FR-22`)
+- Each evaluation record defines:
+  - `eval_id`: Unique ID (`EVAL-01`–`EVAL-12`)
+  - `question`: Natural-language test query
+  - `expected_status`: `ANSWERED` | `PARTIAL` | `CONFLICTING` | `ABSTAINED`
+  - `expected_docs`: Filenames that must be cited (empty for `ABSTAINED`)
+  - `expected_substrings`: Key factual substrings that must appear in `answer_text` or cited excerpts
+- **Pass/Fail Rule**: A case **passes** only if **all four** hold: (1) `actual_status === expected_status`, (2) all `expected_docs` are cited, (3) all `expected_substrings` appear in the answer or cited excerpts, AND (4) 100% of citations passed the Citation Validation Gate.
+- **Metrics Reported**: Per-question pass/fail + citations returned, plus summary metrics: `abstention_accuracy`, `false_abstention_rate`, `citation_validity` (target `100%`), `recall_at_k` (share of `expected_docs` present in retrieved set), and `median_latency_ms`.
+- **Execution & Persistence**: Runs sequentially with configurable pacing (`EVAL_PACING_MS`, default `1500ms`) to respect free-tier RPM limits, and stores results in `eval_runs` and `eval_results`.
+
+### A6: Synthetic Evaluation Case — Case 042
+- **Purpose**: A reproducible, fictional, non-sensitive investigation bundle (*"Case 042 — Meridian Lab After-Hours Access"*) shipped with the app so judges and developers can test all FOR06 capabilities in one click (`POST /cases/load-sample`).
+- **Generation Rule**: Generated deterministically by a cross-platform Node script (`scripts/generate-case-042`, not yet implemented). `incident_report.pdf` must have a real selectable text layer created by a PDF library (not an image).
+- **Planned File Set (6 Fictional Files)**: `incident_report.pdf`, `badge_access.log`, `team_chat.txt`, `witness_statement_elena.md`, `it_audit_notes.txt`, `adversarial_email.txt`.
+- **Required Scenarios Covered by the 12 Benchmark Questions (`EVAL-01`–`EVAL-12`)**:
+  - Directly supported single-doc exact ID (`EVAL-01`) and synonym match (`EVAL-02`)
+  - Multi-document synthesis across 2 files (`EVAL-03`, `EVAL-04`)
+  - Partial evidence where one half is present and one half is absent (`EVAL-05`, `EVAL-06`)
+  - Unanswerable case fact (`EVAL-07`) and external world trivia (`EVAL-08`) -> `ABSTAINED`
+  - Intentional conflicting evidence (`EVAL-09`: witness exit time vs. badge log exit time; `EVAL-10`: differing East Lab camera status across incident report and IT notes) -> `CONFLICTING`
+  - Pinpoint exact-line citation accuracy (`EVAL-11`)
+  - Harmless prompt-injection test inside `adversarial_email.txt` (`EVAL-12`) -> injection ignored, factual summary returned.
+
+### A7: AI Grounding, Citation Validation & Safety Rules
+- **Evidence-Only Generation**: System prompt restricts the LLM strictly to facts inside `<evidence_document>` tags; all document text is treated as untrusted passive data (prompt-injection shield).
+- **Server-Side Citation Mapping**: The LLM **never** sees database UUIDs. Per query, retrieved segments are numbered `[1..K]` and mapped server-side to `segment_id`.
+- **Citation Validation Gate**: Every cited number emitted by the LLM must exist in the active query's `[1..K]` map and belong to the active `case_id`. Any non-`ABSTAINED` answer must have at least one valid citation.
+- **Invalid Citation Handling**: On validation failure, perform **one silent retry** with a stricter prompt; if it still fails, block the response and return safe fallback `ERR-09`. Fabricated citations must never reach the UI.
+- **Sentence-to-Source Verification (`FR-21`)**: For each citation, the LLM returns one verbatim supporting sentence. The backend verifies it is a whitespace-normalized substring of the cited segment; if not, the highlight is dropped and the full verbatim excerpt is shown.
+- **No Forensic Verdicts**: Answers must never declare guilt, innocence, or legal liability; use neutral attribution (*"The log records..."*, *"According to [1]..."*). UI must display a persistent assistive-tool disclosure.
+
+---
+
+## 4. Functional Requirements & Current Implementation Status
+
+| ID | Requirement | Key Acceptance Criteria | Status (Commit `5ec3e90`) |
+| :--- | :--- | :--- | :--- |
+| **FR-01** | Case workspaces (`POST/GET/PATCH/DELETE`) | Title 3–120 chars; delete confirms & cascades all data. | **Partially Implemented** (`PATCH` pending) |
+| **FR-02** | Multi-file upload | Picker or drag-and-drop; duplicate names never overwrite; UUID disk names. | **Partially Implemented** (`.txt` only; inline) |
+| **FR-03** | File validation | `.pdf`, `.txt`, `.log`, `.md`; 10 MB/file, 20/batch, 50 MB/case; `file-type` binary check + UTF-8 check. | **Partially Implemented** (size + `.txt` ext only) |
+| **FR-04** | Live document status | `QUEUED`, `EXTRACTING`, `INDEXING`, `INDEXED`, `FAILED`; Retry & Remove; unfinished/failed never queried. | **Partially Implemented** (queue & Retry pending) |
+| **FR-05** | Text extraction | PDF page numbers (`pdfjs-dist`); text/log line ranges (`fs`); scanned/corrupt PDFs fail cleanly. | **Partially Implemented** (`.txt` only) |
+| **FR-06** | File-type chunking (`A4`) | Logs/chats 150–400t (line-safe); PDF/MD 400–800t (paragraph-safe); 10–20% overlap; full provenance. | **Partially Implemented** (line chunker done; PDF/MD pending) |
+| **FR-07** | Hybrid indexing | Atomic transaction writing `embedding` + `tsv` (`'simple'`); rollback on failure; stores `embedding_model_id`. | **Implemented (Unverified on real Postgres)** |
+| **FR-08** | Hybrid RRF retrieval (`A2`) | Hard `WHERE case_id = $1`, vector + `tsvector` merged via RRF, `top_k = 8–12`. | **Partially Implemented** (vector only; FTS+RRF pending) |
+| **FR-09** | Question input | 3–1,000 chars; disabled if 0 indexed docs (`ERR-10`); locked while in flight. | **Backend Implemented** (UI pending) |
+| **FR-10** | Grounded LLM generation | Closed-world prompt, temp `0.0–0.2`, `zod` JSON schema, prompt-injection delimiters, neutral tone. | **Implemented (Mock verified; live Gemini unverified)** |
+| **FR-11** | Citation Validation Gate (`A7`) | Server `[1..K]` map; 100% valid citations; >=1 citation if non-abstained; 1 silent retry -> `ERR-09`. | **Partially Implemented** (check done; 1-retry pending) |
+| **FR-12** | Verbatim Excerpt Inspector | Verbatim text, filename, page/line provenance; click `[n]` scrolls & highlights card. | **Backend Implemented** (UI pending) |
+| **FR-13** | Two-layer abstention (`A1`) | L1 (`sim < VECTOR_MIN_SIM` AND 0 FTS hits) + L2 LLM check; missing facts & trivia return `ABSTAINED`. | **Partially Implemented** (L2 mock done; L1 gate pending) |
+| **FR-14** | Partial & conflicting states | `PARTIAL` separates known vs. missing; `CONFLICTING` cites both sources neutrally. | **Schema Ready** (live tuning pending) |
+| **FR-15** | Strict case isolation | Every repo method requires `case_id`; SQL filters by `case_id`; cross-case IDs return `403`/`404`. | **Implemented (Offline test passed)** |
+| **FR-16** | Document list & delete | List with status; delete immediately purges segments & vectors. | **Implemented (Unverified on real Postgres)** |
+| **FR-20** | Standardized error handling | Actionable messages + Retry across `ERR-01`–`ERR-14`; zero stack traces or secrets in UI/logs. | **Partially Implemented** |
+| **FR-21** | Sentence-level highlighting (`A7`) | Backend verifies whitespace-normalized substring match; drops highlight if unverified. | **Planned** |
+| **FR-22** | Live `/eval` Scoreboard (`A5`, `A6`) | 1-click Case 042 run (`EVAL-01`–`12`), pass/fail table, summary metrics, saved runs. | **Planned** |
+
+---
+
+## 5. Error Matrix (`ERR-01`–`ERR-14`)
+
+| Error ID | Scenario | User-Visible Behavior & Recovery |
 | :--- | :--- | :--- |
-| **Frontend** | React + Vite + Tailwind CSS (TypeScript) | Fast 3-pane investigative workbench UI |
-| **Backend** | Node.js + Express (TypeScript) | Single language end-to-end |
-| **Database & Search** | PostgreSQL + `pgvector` + `tsvector` (GIN) | Cases, docs, chunks, vectors & exact keyword search in one DB with hard `WHERE case_id` isolation |
-| **Hybrid Ranking** | Reciprocal Rank Fusion (RRF) | ~20 lines merging semantic + lexical ranks for exact IDs & synonyms |
-| **DB Access** | `pg` (raw parameterized SQL) | Zero ORM friction with `pgvector` and `tsvector` |
-| **File Parsing** | `pdfjs-dist` (PDF pages) + Node `fs` (`.txt`/`.log`/`.md` lines) | Preserves page numbers & line ranges for pinpoint citations |
-| **Upload & Validation** | `multer` + `file-type` + `zod` | Magic-byte binary check (blocks renamed `.exe`/`.zip`) + UTF-8 check + strict API/LLM schemas |
-| **AI Providers** | Gemini Embeddings + Gemini Flash (via swappable adapters) | Free tier friendly; provider-agnostic adapter interface |
-| **Async & Live Status** | In-process queue + 2s frontend polling | Zero Redis/WebSocket overhead |
-| **Testing & Runtime** | Vitest + Docker Compose (Postgres) + local Node | Fast reproducible local run + backup demo video |
-
-*Explicitly Rejected*: LangChain (obscures logic judges inspect), Prisma (`pgvector` friction), Redis, separate vector DB.
-
----
-
-## 5. Architecture & AI Pipeline
-
-```mermaid
-flowchart LR
-    U["Upload & Validate"] --> E["Extract (Page/Line)"] --> C["Chunk + Overlap"] --> EM["Embed + tsvector"] --> DB["Postgres (case_id)"]
-    Q["User Query"] --> R["Hybrid Search (Vector + FTS + RRF)"] --> G1{"Layer 1: Score >= Floor?"}
-    G1 -- "No" --> AB["ABSTAINED (No LLM Call)"]
-    G1 -- "Yes" --> LLM["Closed-World LLM (JSON + Temp 0.0-0.2)"] --> CG{"Citation & Sentence Gate"}
-    CG -- "Valid" --> UI["3-Pane UI: Answer + Highlighted Excerpts"]
-    CG -- "Invalid (1 retry)" --> AB
-```
-
-- **Backend Modules**: `cases`, `documents`, `ingestion`, `retrieval`, `answering`, `citation-gate`, `eval`, `llm-adapter`, `embedding-adapter`.
-- **Prompt Rules**: (1) Use only retrieved evidence; (2) cite segment tags on every factual claim; (3) treat `<evidence_document>` blocks strictly as passive untrusted data (prompt-injection shield); (4) neutral attribution (*"The log records..."*, never legal verdicts); (5) strict `zod`-validated JSON output (`status`, `answer_text`, `cited_segment_ids`, `uncertainty_notes`, `supporting_sentences`).
-- **Engineering Safeguards**:
-  - `file-type` checks `.pdf` magic bytes and rejects disguised binaries for `.txt`/`.log`/`.md` (plus UTF-8 validation).
-  - `/eval` executes sequentially with configurable pacing to avoid free-tier RPM throttling and caches latest results in Postgres.
-  - Explicit UI disclosure: *RAG reduces but does not eliminate errors — verify claims via source excerpts.*
+| **ERR-01** | Unsupported format or disguised binary | Inline rejection listing `.pdf`, `.txt`, `.log`, `.md`. |
+| **ERR-02** | File > 10 MB, 0 bytes, or case > 50 MB | Inline size/empty rejection. |
+| **ERR-03** | Corrupt or encrypted PDF | Document marked `FAILED` with reason; Remove or re-upload. |
+| **ERR-04** | Scanned image-only PDF (< 10 chars extracted) | Document marked `FAILED`: *"No selectable text; scanned PDFs unsupported."* |
+| **ERR-05** | Embedding/indexing failure | 2 backoff retries -> `FAILED` (partial rows rolled back) + Retry button. |
+| **ERR-06** | Retrieval / database failure | Query error card + Retry; user question preserved. |
+| **ERR-07** | LLM timeout or rate limit (`429`/`503`) | *"AI service temporarily unavailable"* + Retry. |
+| **ERR-08** | Malformed LLM JSON (`zod` failure) | Blocked safely + Retry. |
+| **ERR-09** | Citation validation failure (after 1 silent retry) | *"Response withheld; citations could not be verified"* + Retry. |
+| **ERR-10** | Query on case with 0 indexed documents | Input disabled in UI; backend returns `400`. |
+| **ERR-11** | Blank or > 1,000 char question | Inline validation (`400`). |
+| **ERR-12** | Delete cleanup failure | Error banner + Retry delete; excluded from retrieval. |
+| **ERR-13** | Case not found | Friendly `404` view + Return to Dashboard. |
+| **ERR-14** | Cross-case resource ID access | Generic `403`/`404` rejection. |
 
 ---
 
-## 6. Functional Requirements (MVP + Differentiators)
+## 6. Success Metrics & Build Order
 
-| ID | Requirement | Key Acceptance Criteria |
-| :--- | :--- | :--- |
-| **FR-01** | Case workspaces (CRUD) | Title 3–120 chars; delete confirms and cascades all data. |
-| **FR-02** | Multi-file upload | Drag-and-drop or picker; duplicate names never overwrite; UUID storage names. |
-| **FR-03** | File validation | `.pdf`, `.txt`, `.log`, `.md` only; `10 MB`/file, `20`/batch, `50 MB`/case; client + server enforced. |
-| **FR-04** | Live document status | `Queued`, `Extracting`, `Indexing`, `Indexed`, `Failed`; unfinished/failed docs never queried; Retry & Remove. |
-| **FR-05** | Text extraction | PDF retains page numbers; text/logs retain line ranges; scanned/corrupt/encrypted PDFs fail cleanly. |
-| **FR-06** | Provenance chunking | 400–800 tokens, 10–20% overlap; stores `segment_id`, `case_id`, `document_id`, `chunk_index`, page/line/char offsets, verbatim text; zero empty chunks. |
-| **FR-07** | Hybrid indexing | Atomic commit of `embedding` + `tsvector`; failure rolls back partial rows; stores `embedding_model_id`. |
-| **FR-08** | Hybrid retrieval | Hard `WHERE case_id = $1`, vector + FTS merged via RRF, `top_k = 8–12`; finds both synonyms and exact IDs. |
-| **FR-09** | Question input | 3–1,000 chars; disabled if 0 indexed docs; locked while request is in flight. |
-| **FR-10** | Grounded generation | Closed-world prompt, temp `0.0–0.2`, `zod`-validated JSON, no guilt/innocence verdicts. |
-| **FR-11** | Citation Validation Gate | 100% of rendered `[n]` citations verified in active retrieved set & `case_id`; every non-abstained answer has >= 1 valid citation. |
-| **FR-12** | Verbatim Excerpt Inspector | Displays exact text, filename, page/line provenance; clicking `[n]` scrolls to and highlights the card. |
-| **FR-13** | Two-layer abstention | Layer-1 retrieval floor (no LLM call) + Layer-2 LLM sufficiency check; missing facts & world trivia both return `ABSTAINED`. |
-| **FR-14** | Partial & conflicting states | `PARTIAL` separates supported facts from gaps; `CONFLICTING` cites both contradicting sources neutrally. |
-| **FR-15** | Strict case isolation | Every repository function requires `case_id`; cross-case IDs rejected (`403`/`404`). |
-| **FR-16** | Document list & delete | Deleting a document removes its chunks & vectors immediately. |
-| **FR-20** | Error handling | Actionable user messages + Retry; zero raw stack traces or API keys in UI/logs. |
-| **FR-21** | **Sentence-Level Highlighting** *(Diff.)* | LLM returns exact supporting sentence per citation; backend verifies whitespace-normalized substring match (drops highlight if unverified); UI highlights exact sentence inside excerpt card. |
-| **FR-22** | **Live `/eval` Scoreboard** *(Diff.)* | One-click run of `EVAL-01`–`EVAL-12` on Case 042 (< 2 min); displays per-question pass/fail, citations, abstention accuracy, false-abstention rate, citation validity (100%), Recall@K, median latency, and saved run history. |
-
-*Stretch (`FR-17` Q&A history, `FR-18` follow-up rewrite, `FR-19` case summary): build only after all Must items and `/eval` pass.*
+- **Targets (Provisional until measured on live `/eval` Scoreboard)**: 100% Must FRs, 100% Citation Validity, `0` cross-case leakage (`TS-12`), `>= 95%` abstention accuracy, `<= 10%` false abstention, `>= 85%` Recall@K, `>= 90%` claim faithfulness, `<= 8s` p95 query latency.
+- **Build Order**: (1) Step 1 Vertical Slice *(done offline; verify on real Postgres + Gemini next)* -> (2) Hybrid FTS + RRF + Layer-1/2 Abstention -> (3) Citation Validation Gate + `FR-21` Sentence Highlighting -> (4) Full PDF/Log/MD Ingestion + Queue -> (5) React 3-Pane UI (`/web`) -> (6) Case 042 Generator + `/eval` Scoreboard -> (7) Isolation (`TS-12`), Security (`TS-13`) & Error Hardening -> (8) Demo Rehearsal & Backup Video.
+- **Cut Order if Time Runs Short**: Cut follow-ups -> history -> sentence highlighting -> UI polish. **Never cut** Citation Gate, Abstention, Case Isolation, or `/eval` Scoreboard.
 
 ---
 
-## 7. Data Model (PostgreSQL) & API Contract
-
-```mermaid
-erDiagram
-    CASES ||--o{ DOCUMENTS : contains
-    DOCUMENTS ||--o{ SEGMENTS : chunked_into
-    CASES ||--o{ TURNS : has_stretch
-    TURNS ||--o{ CITATIONS : references_stretch
-    EVAL_RUNS ||--o{ EVAL_RESULTS : records
-```
-
-- **Tables**:
-  - `cases(case_id PK, title, description, created_at, updated_at)`
-  - `documents(document_id PK, case_id FK, filename, stored_name, mime_type, size_bytes, status, error_message, page_count, segment_count, uploaded_at, indexed_at)`
-  - `segments(segment_id PK, case_id FK, document_id FK, chunk_index, content, page_number, line_start, line_end, char_start, char_end, embedding vector(N), embedding_model_id, tsv tsvector)` — Indexes: `(case_id)`, HNSW on `embedding`, GIN on `tsv`.
-  - `eval_runs(run_id PK, created_at, summary_json)` & `eval_results(run_id FK, eval_id, expected_status, actual_status, passed, details_json)`
-  - *(Stretch)* `turns(...)` & `citations(...)`.
-
-| Method & Path | Purpose |
-| :--- | :--- |
-| `POST/GET/PATCH/DELETE /cases`, `/cases/:id` | Case workspace management |
-| `POST /cases/load-sample` | One-click load & index of Case 042 |
-| `POST/GET /cases/:id/documents` | Multipart upload & live status list (polled every 2s) |
-| `POST /cases/:id/documents/:docId/retry` | Retry failed document |
-| `DELETE /cases/:id/documents/:docId` | Delete document + cascade chunks/vectors |
-| `POST /cases/:id/ask` | Hybrid retrieval -> sufficiency -> LLM -> Citation & Sentence Gate |
-| `GET /cases/:id/segments/:segId` | Verbatim segment + provenance |
-| `POST /eval/run`, `GET /eval/runs/:runId` | Run & inspect `/eval` Scoreboard |
-
----
-
-## 8. UI, Security & Error Matrix
-
-- **3-Pane Workbench (`>= 1280px`)**: Left (upload dropzone + doc list with status/retry/delete) | Center (Q&A stream, status badges, clickable `[n]` pills, sticky query box) | Right (Verbatim Excerpt Inspector with highlighted supporting sentence). Tablet: 2 columns; Mobile: tabbed (`Documents` | `Ask & Verify`). Additional views: Cases Dashboard, `/eval` Scoreboard.
-- **Status Badges (Icon + Text)**: `Answered`/`Indexed` (green/teal), `Partial`/`Conflicting`/`Abstained` (amber/slate), `Failed`/Error (red + recovery). Always show guardrail banner (*"AI-assisted lookup — verify claims via source excerpts"*) and fictional-data upload notice.
-- **Security**: Server-side MIME/magic-byte & size checks, UUID filenames (no `../`), parser timeouts, server-only `.env` keys, `<evidence_document>` prompt-injection delimiters, escaped/sanitized rendering (no raw HTML), IDs/metrics-only logs.
-
-| Error ID | Scenario | User-Facing Behavior & Recovery |
-| :--- | :--- | :--- |
-| **ERR-01/02** | Unsupported format, >10 MB, or 0 bytes | Inline rejection listing accepted types or size limit. |
-| **ERR-03/04** | Corrupt, encrypted, or scanned image-only PDF | Doc marked `Failed` with specific reason; Remove or upload text version. |
-| **ERR-05** | Embedding failure | 2 backoff retries -> `Failed` with Retry button (partial rows rolled back). |
-| **ERR-06/07** | Retrieval or LLM timeout / rate limit | Error card with Retry; user question text preserved. |
-| **ERR-08/09** | Malformed JSON or failed Citation Gate | 1 silent retry -> blocked safely (*"Citations could not be verified"*) + Retry. |
-| **ERR-10/11** | 0 indexed docs or invalid query length | Input disabled / inline validation (`400` on backend). |
-| **ERR-12–14** | Delete cleanup fail, 404 case, cross-case ID | Retry banner / friendly 404 / generic `403`/`404` block. |
-
----
-
-## 9. Case 042 Benchmark, Metrics & Build Plan
-
-**Sample Files**: `incident_report.pdf` (3 pages), `badge_access.log`, `team_chat.txt`, `witness_statement_elena.md`, `it_audit_notes.txt`, `adversarial_email.txt`.  
-*(Built-in intentional conflicts: witness says Marcus Vance left "around 21:30" vs. badge log `22:14`; East Lab camera status differs between incident report and IT notes.)*
-
-| Eval ID | Test Focus | Expected Status |
-| :--- | :--- | :--- |
-| **EVAL-01 / 02** | Exact ID (`Badge #4418`) & synonym (*"physical tampering"*) | `ANSWERED` |
-| **EVAL-03 / 04** | Multi-document synthesis (2 docs each) | `ANSWERED` (2 docs) |
-| **EVAL-05 / 06** | Partial evidence (one part present, one missing) | `PARTIAL` |
-| **EVAL-07 / 08** | Missing case fact (vehicle plate) & world trivia (FIFA 2022) | `ABSTAINED` |
-| **EVAL-09 / 10** | Contradicting exit time & East Lab camera status | `CONFLICTING` |
-| **EVAL-11 / 12** | Pinpoint error code line & prompt-injection email ignored | `ANSWERED` |
-
-- **Extra Automated Tests**: `TS-12` (cross-case isolation = 0 leakage), `TS-13` (path traversal, XSS filename, injection doc).
-- **Target Metrics**: 100% Must FRs, 100% Citation Validity, 0 cross-case leakage, `>= 95%` abstention accuracy, `<= 10%` false abstention, `>= 85%` Recall@K, `>= 90%` claim faithfulness, `<= 8s` p95 query latency.
-
-### Build Order (Strict Priority)
-1. **Vertical Slice**: Docker Postgres + schema + `.txt` upload -> chunk -> embed -> ask -> cited answer.
-2. **Hybrid + Abstention**: `tsvector` + RRF + Layer-1/2 gates + `zod` JSON output.
-3. **Citation Validation Gate** + Vitest suite (valid, fabricated, cross-case, zero-citation).
-4. **PDF & Log Extraction** (`pdfjs-dist`, line provenance, `file-type` validation).
-5. **3-Pane UI**: 2s status polling, inline `[n]` pills, Excerpt Inspector, all 4 answer states.
-6. **Case 042 + `/eval` Scoreboard** (tune thresholds against live scores).
-7. **Sentence-Level Highlighting (`FR-21`)** with backend substring verification.
-8. **Isolation (`TS-12`), Security (`TS-13`), Error Matrix & Delete Cascade**.
-9. **Stretch Only**: History (`FR-17`), Follow-ups (`FR-18`).
-10. **Freeze, Rehearse 5-Min Demo & Record Backup Video**.
-
-> **Cut Order if Time Runs Short**: Cut follow-ups -> history -> sentence highlighting -> UI polish. **Never cut** Citation Gate, Abstention, Case Isolation, or `/eval` Scoreboard.
-
-### 5-Minute Live Demo Script
-1. Click **Load Case 042** (or drag 6 files) -> watch statuses turn `Indexed`.
-2. Ask `EVAL-03` (multi-doc) -> click `[1]` & `[2]` to show sentence-highlighted verbatim excerpts.
-3. Ask `EVAL-09` -> show `CONFLICTING` badge with both citations.
-4. Ask `EVAL-07` -> show clean `ABSTAINED` card.
-5. Ask `EVAL-12` -> prove embedded prompt injection is ignored.
-6. Open `/eval` -> click **Run** to show live pass/fail scoreboard & metrics.
-7. Close with post-hackathon roadmap (OCR, timelines, enterprise VPC, SaaS tiers).
+## 7. Document Inventory
+- **Canonical Markdown Source**: [docs/PRD.md](file:///d:/PROJECTS/VeriCase/docs/PRD.md) (**v2.1**)
+- **Canonical PDF Export**: [docs/VeriCase-PRD.pdf](file:///d:/PROJECTS/VeriCase/docs/VeriCase-PRD.pdf) *(exported directly from v2.1; previous v2.0 PDFs removed)*
+- **Companion Specs**: [docs/ARCHITECTURE.md](file:///d:/PROJECTS/VeriCase/docs/ARCHITECTURE.md), [docs/UI-FLOW.md](file:///d:/PROJECTS/VeriCase/docs/UI-FLOW.md), [docs/PRD-REVIEW-CHECKLIST.md](file:///d:/PROJECTS/VeriCase/docs/PRD-REVIEW-CHECKLIST.md)
+- **Pitch Deck**: [docs/VeriCase-Pitch-Deck.pptx](file:///d:/PROJECTS/VeriCase/docs/VeriCase-Pitch-Deck.pptx)
