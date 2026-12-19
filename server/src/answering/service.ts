@@ -1,8 +1,19 @@
 import crypto from 'node:crypto';
 import { ZodError } from 'zod';
+import {
+  validateCitations,
+  type ValidatedCitation,
+  type ValidatedExcerpt,
+} from '../citation-gate/index.js';
 import type { AppConfig } from '../config.js';
 import type { DocumentRepository } from '../documents/repository.js';
-import type { AnswerStatus, LlmProvider, NumberedEvidence } from '../llm-adapter/types.js';
+import type {
+  AnswerStatus,
+  GroundedAnswerRequest,
+  LlmAnswerOutput,
+  LlmProvider,
+  NumberedEvidence,
+} from '../llm-adapter/types.js';
 import {
   shouldAbstainLayer1,
   type HybridRetrievalResult,
@@ -10,27 +21,8 @@ import {
 } from '../retrieval/hybrid.js';
 import type { HybridRetrievalService } from '../retrieval/service.js';
 
-export interface CitationItem {
-  citation_number: number;
-  segment_id: string;
-  document_id: string;
-  filename: string;
-  page_number: number | null;
-  line_start: number | null;
-  line_end: number | null;
-  relevance_score: number;
-  supporting_sentence: string | null;
-}
-
-export interface ExcerptItem {
-  citation_number: number;
-  segment_id: string;
-  document_id: string;
-  filename: string;
-  location: string;
-  content: string;
-  supporting_sentence: string | null;
-}
+export type CitationItem = ValidatedCitation;
+export type ExcerptItem = ValidatedExcerpt;
 
 export interface AskResponse {
   turn_id: string;
@@ -70,9 +62,31 @@ export class AnsweringService {
     private readonly cfg: AppConfig,
   ) {}
 
+  private async invokeLlm(req: GroundedAnswerRequest): Promise<LlmAnswerOutput> {
+    try {
+      return await this.llm.generateGroundedAnswer(req);
+    } catch (err) {
+      if (err instanceof ZodError || err instanceof SyntaxError) {
+        throw makeAppError(
+          'The AI returned an improperly formatted response and was blocked for safety. Please retry.',
+          502,
+          'ERR-08',
+        );
+      }
+      throw makeAppError(
+        'AI response service is temporarily unavailable. Please try again shortly.',
+        503,
+        'ERR-07',
+      );
+    }
+  }
+
   async ask(caseId: string, question: string): Promise<AskResponse> {
-    const indexedCount = await this.docRepo.countIndexed(caseId);
-    if (indexedCount === 0) {
+    const caseDocs = await this.docRepo.listByCase(caseId);
+    const indexedDocumentIds = new Set(
+      caseDocs.filter((d) => d.status === 'INDEXED').map((d) => d.document_id),
+    );
+    if (indexedDocumentIds.size === 0) {
       throw makeAppError(
         'Upload and index at least one document before asking questions.',
         400,
@@ -119,96 +133,76 @@ export class AnsweringService {
       };
     });
 
-    let llmOut;
-    try {
-      llmOut = await this.llm.generateGroundedAnswer({
-        question,
-        evidence: numberedEvidence,
-      });
-    } catch (err) {
-      if (err instanceof ZodError || err instanceof SyntaxError) {
-        throw makeAppError(
-          'The AI returned an improperly formatted response and was blocked for safety. Please retry.',
-          502,
-          'ERR-08',
-        );
-      }
-      throw makeAppError(
-        'AI response service is temporarily unavailable. Please try again shortly.',
-        503,
-        'ERR-07',
-      );
-    }
+    // Attempt 1 — infrastructure / parse errors throw immediately (never retried as citation failures)
+    const firstOutput = await this.invokeLlm({
+      question,
+      evidence: numberedEvidence,
+    });
 
-    // Layer-2 Abstention: retrieved passages were on-topic but lacked the specific fact asked
-    if (llmOut.status === 'ABSTAINED') {
+    const firstValidation = validateCitations({
+      caseId,
+      llmOutput: firstOutput,
+      segmentMap,
+      indexedDocumentIds,
+      formatLocation,
+    });
+
+    if (firstValidation.ok) {
       return {
         turn_id: crypto.randomUUID(),
-        status: 'ABSTAINED',
-        answer_text: llmOut.answer_text,
-        uncertainty_notes: llmOut.uncertainty_notes ?? null,
-        citations: [],
-        excerpts: [],
+        status: firstValidation.status,
+        answer_text: firstOutput.answer_text,
+        uncertainty_notes: firstOutput.uncertainty_notes ?? null,
+        citations: firstValidation.citations,
+        excerpts: firstValidation.excerpts,
       };
     }
 
-    // Server-side citation verification against active [1..K] map and caseId
-    const uniqueNums = Array.from(new Set(llmOut.cited_numbers));
-    const sentenceByNum = new Map<number, string>();
-    for (const s of llmOut.supporting_sentences) {
-      sentenceByNum.set(s.citation_number, s.sentence);
+    // Phase 3: Exactly ONE silent retry with internal validation feedback (never exposed to user)
+    const retryOutput = await this.invokeLlm({
+      question,
+      evidence: numberedEvidence,
+      strictRetry: true,
+      retryFeedback: firstValidation.reasons.join('; '),
+    });
+
+    const retryValidation = validateCitations({
+      caseId,
+      llmOutput: retryOutput,
+      segmentMap,
+      indexedDocumentIds,
+      formatLocation,
+    });
+
+    if (retryValidation.ok) {
+      return {
+        turn_id: crypto.randomUUID(),
+        status: retryValidation.status,
+        answer_text: retryOutput.answer_text,
+        uncertainty_notes: retryOutput.uncertainty_notes ?? null,
+        citations: retryValidation.citations,
+        excerpts: retryValidation.excerpts,
+      };
     }
 
-    const citations: CitationItem[] = [];
-    const excerpts: ExcerptItem[] = [];
-
-    for (const num of uniqueNums) {
-      const seg = segmentMap.get(num);
-      if (!seg || seg.case_id !== caseId) {
-        throw makeAppError(
-          'Response withheld because citations could not be verified against case documents.',
-          422,
-          'ERR-09',
-        );
-      }
-      const supporting = sentenceByNum.get(num) ?? null;
-      citations.push({
-        citation_number: num,
-        segment_id: seg.segment_id,
-        document_id: seg.document_id,
-        filename: seg.filename,
-        page_number: seg.page_number,
-        line_start: seg.line_start,
-        line_end: seg.line_end,
-        relevance_score: seg.vectorSimilarity ?? seg.rrfScore,
-        supporting_sentence: supporting,
-      });
-      excerpts.push({
-        citation_number: num,
-        segment_id: seg.segment_id,
-        document_id: seg.document_id,
-        filename: seg.filename,
-        location: formatLocation(seg),
-        content: seg.content,
-        supporting_sentence: supporting,
-      });
-    }
-
-    if (citations.length === 0) {
-      throw makeAppError(
-        'Response withheld because citations could not be verified against case documents.',
-        422,
-        'ERR-09',
-      );
-    }
+    // Safe abstention fallback after failed retry (never exposes internal retry/validation details)
+    console.error(
+      JSON.stringify({
+        level: 'warn',
+        error_id: 'ERR-09',
+        case_id: caseId,
+        reason: 'citation_validation_failed_after_retry',
+      }),
+    );
 
     return {
       turn_id: crypto.randomUUID(),
-      status: llmOut.status,
-      answer_text: llmOut.answer_text,
-      uncertainty_notes: llmOut.uncertainty_notes ?? null,
-      citations,
-      excerpts,
+      status: 'ABSTAINED',
+      answer_text:
+        'Response withheld because citations could not be verified against the uploaded case documents.',
+      uncertainty_notes: 'Insufficient verified citation support.',
+      citations: [],
+      excerpts: [],
     };
   }
 }

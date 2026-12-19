@@ -35,6 +35,7 @@ export interface GroundedAnswerRequest {
   question: string;
   evidence: NumberedEvidence[];
   strictRetry?: boolean;
+  retryFeedback?: string;
 }
 
 export interface LlmProvider {

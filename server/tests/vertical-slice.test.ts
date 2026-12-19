@@ -488,19 +488,29 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
     expect(l2Res.body.citations).toEqual([]);
     expect(l2Res.body.excerpts).toEqual([]);
 
-    // ERR-09: Fabricated citation number outside [1..K] is blocked
-    vi.mocked(customLlm.generateGroundedAnswer).mockResolvedValueOnce({
-      status: 'ANSWERED',
-      answer_text: 'Cooling fault [99].',
-      cited_numbers: [99],
-      uncertainty_notes: null,
-      supporting_sentences: [],
-    });
+    // ERR-09 fallback: Fabricated citation [99] fails initial + 1 silent retry -> safe ABSTAINED
+    vi.mocked(customLlm.generateGroundedAnswer)
+      .mockResolvedValueOnce({
+        status: 'ANSWERED',
+        answer_text: 'Cooling fault [99].',
+        cited_numbers: [99],
+        uncertainty_notes: null,
+        supporting_sentences: [],
+      })
+      .mockResolvedValueOnce({
+        status: 'ANSWERED',
+        answer_text: 'Cooling fault [99].',
+        cited_numbers: [99],
+        uncertainty_notes: null,
+        supporting_sentences: [],
+      });
     const err09 = await request(app)
       .post(`/cases/${caseId}/ask`)
       .send({ question: 'What caused the server outage?' })
-      .expect(422);
-    expect(err09.body.error_id).toBe('ERR-09');
+      .expect(200);
+    expect(err09.body.status).toBe('ABSTAINED');
+    expect(err09.body.citations).toEqual([]);
+    expect(err09.body.excerpts).toEqual([]);
 
     // ERR-08: Malformed JSON / SyntaxError from LLM
     vi.mocked(customLlm.generateGroundedAnswer).mockRejectedValueOnce(new SyntaxError('Unexpected token'));

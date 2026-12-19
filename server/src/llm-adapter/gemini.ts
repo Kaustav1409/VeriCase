@@ -65,7 +65,7 @@ export function buildUserPrompt(req: GroundedAnswerRequest): string {
     .join('\n\n');
 
   const retryNote = req.strictRetry
-    ? '\nIMPORTANT RETRY INSTRUCTION: Cite ONLY valid document numbers from the evidence_document tags above. Include at least one valid citation for any non-ABSTAINED answer.\n'
+    ? `\nIMPORTANT RETRY INSTRUCTION: Your previous answer failed citation validation (${req.retryFeedback ?? 'invalid or unsupported citations'}). Correct any unsupported claims, cite ONLY valid document numbers from the <evidence_document> tags above, copy each supporting sentence verbatim, or return status="ABSTAINED" with cited_numbers=[] if the evidence does not support an answer.\n`
     : '';
 
   return `${blocks}\n${retryNote}\nQuestion: ${req.question}`;
