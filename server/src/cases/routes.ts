@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { CaseRepository } from './repository.js';
+import type { SampleCaseLoader } from './sample-loader.js';
 
 const CreateCaseSchema = z.object({
   title: z.string().trim().min(3, 'Title must be 3 to 120 characters').max(120),
@@ -9,7 +10,10 @@ const CreateCaseSchema = z.object({
 
 const UuidSchema = z.string().uuid();
 
-export function createCasesRouter(caseRepo: CaseRepository): Router {
+export function createCasesRouter(
+  caseRepo: CaseRepository,
+  sampleLoader?: SampleCaseLoader,
+): Router {
   const router = Router();
 
   router.post('/', async (req, res, next) => {
@@ -37,6 +41,25 @@ export function createCasesRouter(caseRepo: CaseRepository): Router {
       next(err);
     }
   });
+
+  // Registered before /:id so "load-sample" is never matched as a case UUID
+  if (sampleLoader) {
+    router.post('/load-sample', async (_req, res, next) => {
+      try {
+        const result = await sampleLoader.loadSample();
+        res.status(result.httpStatus).json({
+          status: result.status,
+          already_loaded: result.already_loaded,
+          case: result.case,
+          documents: result.documents,
+          results: result.results,
+          retried_document_ids: result.retried_document_ids,
+        });
+      } catch (err) {
+        next(err);
+      }
+    });
+  }
 
   router.get('/:id', async (req, res, next) => {
     try {

@@ -3,7 +3,10 @@ import type {
   AskResponse,
   CaseRecord,
   DocumentRecord,
+  EvalRunDetail,
+  EvalRunListItem,
   HealthResponse,
+  LoadSampleResponse,
   UploadFileResult,
 } from './types';
 
@@ -12,6 +15,7 @@ export class ApiClientError extends Error {
     public readonly status: number,
     public readonly errorId: string,
     message: string,
+    public readonly results?: UploadFileResult[],
   ) {
     super(message);
     this.name = 'ApiClientError';
@@ -45,6 +49,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       res.status,
       payload?.error_id ?? 'ERR-HTTP',
       payload?.message ?? `Request failed (${res.status}). Please try again.`,
+      payload?.results,
     );
   }
 
@@ -121,5 +126,28 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question }),
     });
+  },
+
+  loadSampleCase(): Promise<LoadSampleResponse> {
+    return requestJson<LoadSampleResponse>('/cases/load-sample', {
+      method: 'POST',
+    });
+  },
+
+  runEvaluation(caseId?: string): Promise<EvalRunDetail> {
+    return requestJson<EvalRunDetail>('/eval/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(caseId ? { case_id: caseId } : {}),
+    });
+  },
+
+  async listEvalRuns(): Promise<EvalRunListItem[]> {
+    const data = await requestJson<{ runs: EvalRunListItem[] }>('/eval/runs');
+    return data.runs;
+  },
+
+  getEvalRun(runId: string): Promise<EvalRunDetail> {
+    return requestJson<EvalRunDetail>(`/eval/runs/${encodeURIComponent(runId)}`);
   },
 };

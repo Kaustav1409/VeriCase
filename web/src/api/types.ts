@@ -73,6 +73,90 @@ export interface AskResponse {
 export interface ApiErrorPayload {
   error_id: string;
   message: string;
+  results?: UploadFileResult[];
+}
+
+export type LoadSampleStatus = 'READY' | 'QUEUED' | 'PROCESSING' | 'PARTIAL';
+
+export interface LoadSampleResponse {
+  status: LoadSampleStatus;
+  already_loaded: boolean;
+  case: CaseRecord;
+  documents: DocumentRecord[];
+  results: UploadFileResult[];
+  retried_document_ids: string[];
+}
+
+export type EvalActualStatus = AnswerStatus | 'ERROR';
+
+export type EvalRunStatus =
+  | 'COMPLETED'
+  | 'COMPLETED_WITH_ERRORS'
+  | 'FAILED'
+  | 'INCOMPLETE';
+
+export interface EvalQuestionOutcome {
+  eval_id: string;
+  category: string;
+  question: string;
+  expected_status: AnswerStatus;
+  actual_status: EvalActualStatus;
+  passed: boolean;
+  status_matched: boolean;
+  expected_docs_matched: boolean;
+  substrings_matched: boolean;
+  citations_valid: boolean;
+  expected_docs: string[];
+  cited_docs: string[];
+  retrieved_docs: string[];
+  expected_substrings: string[];
+  missing_docs: string[];
+  missing_substrings: string[];
+  citation_count: number;
+  recall_at_k: number | null;
+  latency_ms: number;
+  answer_text: string | null;
+  uncertainty_notes: string | null;
+  error_id: string | null;
+  error_message: string | null;
+}
+
+export interface EvalSummaryMetrics {
+  abstention_accuracy: number | null;
+  false_abstention_rate: number | null;
+  citation_validity: number | null;
+  recall_at_k: number | null;
+  median_latency_ms: number | null;
+}
+
+export interface EvalRunSummary {
+  run_id: string;
+  case_id: string;
+  case_title: string;
+  status: EvalRunStatus;
+  started_at: string;
+  completed_at: string;
+  duration_ms: number;
+  pacing_ms: number;
+  total_questions: number;
+  passed_count: number;
+  failed_count: number;
+  error_count: number;
+  metrics: EvalSummaryMetrics;
+  models: {
+    embedding_model: string;
+    llm_model: string;
+  };
+}
+
+export interface EvalRunListItem {
+  run_id: string;
+  created_at: string;
+  summary: EvalRunSummary;
+}
+
+export interface EvalRunDetail extends EvalRunListItem {
+  results: EvalQuestionOutcome[];
 }
 
 export interface HealthResponse {

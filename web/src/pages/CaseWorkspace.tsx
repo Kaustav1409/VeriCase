@@ -11,9 +11,10 @@ import { useDocumentsPolling } from '../hooks/useDocumentsPolling';
 interface CaseWorkspaceProps {
   caseId: string;
   onBackToCases: () => void;
+  onOpenEval?: () => void;
 }
 
-export function CaseWorkspace({ caseId, onBackToCases }: CaseWorkspaceProps) {
+export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspaceProps) {
   const [caseInfo, setCaseInfo] = useState<CaseRecord | null>(null);
   const [caseLoading, setCaseLoading] = useState(true);
   const [caseNotFound, setCaseNotFound] = useState<string | null>(null);
@@ -148,7 +149,9 @@ export function CaseWorkspace({ caseId, onBackToCases }: CaseWorkspaceProps) {
         activeCaseTitle={caseInfo?.title ?? (caseLoading ? 'Loading case...' : 'Case Workspace')}
         indexedCount={docs.indexedCount}
         totalCount={docs.documents.length}
+        activeRoute="case"
         onBackToCases={onBackToCases}
+        onOpenEval={onOpenEval}
       />
 
       {/* Tablet Evidence Drawer Toggle (md..xl) */}

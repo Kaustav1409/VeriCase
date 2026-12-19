@@ -17,6 +17,7 @@ uploads/
 pgdata/
 tmp/
 *.log
+!sample-data/case-042/badge_access.log
 
 # OS & Editor files
 .DS_Store

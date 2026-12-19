@@ -33,6 +33,21 @@ export interface AskResponse {
   excerpts: ExcerptItem[];
 }
 
+export interface AskDiagnostics {
+  retrieved_docs: string[];
+  retrieved_segment_count: number;
+  best_vector_similarity: number;
+  fts_match_count: number;
+  layer1_abstained: boolean;
+  citations_valid: boolean;
+  retry_attempted: boolean;
+}
+
+export interface AskWithDiagnosticsResult {
+  response: AskResponse;
+  diagnostics: AskDiagnostics;
+}
+
 function makeAppError(message: string, statusCode: number, errorId: string): Error {
   const err = new Error(message) as Error & { statusCode: number; errorId: string };
   err.statusCode = statusCode;
@@ -82,6 +97,16 @@ export class AnsweringService {
   }
 
   async ask(caseId: string, question: string): Promise<AskResponse> {
+    const { response } = await this.askWithDiagnostics(caseId, question);
+    return response;
+  }
+
+  /**
+   * Internal answering entrypoint that also returns retrieval & citation-gate diagnostics
+   * (used by FR-22 /eval to compute Recall@K from retrieved candidates without exposing
+   * internal diagnostics on the public POST /cases/:id/ask response).
+   */
+  async askWithDiagnostics(caseId: string, question: string): Promise<AskWithDiagnosticsResult> {
     const caseDocs = await this.docRepo.listByCase(caseId);
     const indexedDocumentIds = new Set(
       caseDocs.filter((d) => d.status === 'INDEXED').map((d) => d.document_id),
@@ -105,18 +130,31 @@ export class AnsweringService {
       );
     }
 
+    const retrievedDocs = Array.from(new Set(retrieval.segments.map((seg) => seg.filename)));
+
     // Amendment A1 Layer-1 Abstention Gate (pre-LLM):
     // Abstain ONLY when bestVectorSimilarity < VECTOR_MIN_SIM AND ftsMatchCount === 0 (or 0 segments).
     if (shouldAbstainLayer1(retrieval, this.cfg.vectorMinSim)) {
       return {
-        turn_id: crypto.randomUUID(),
-        status: 'ABSTAINED',
-        answer_text:
-          'The uploaded case documents do not contain sufficient evidence to answer this question.',
-        uncertainty_notes:
-          'No sufficiently relevant passages or matching forensic terms were found in the indexed case documents.',
-        citations: [],
-        excerpts: [],
+        response: {
+          turn_id: crypto.randomUUID(),
+          status: 'ABSTAINED',
+          answer_text:
+            'The uploaded case documents do not contain sufficient evidence to answer this question.',
+          uncertainty_notes:
+            'No sufficiently relevant passages or matching forensic terms were found in the indexed case documents.',
+          citations: [],
+          excerpts: [],
+        },
+        diagnostics: {
+          retrieved_docs: retrievedDocs,
+          retrieved_segment_count: retrieval.segments.length,
+          best_vector_similarity: retrieval.bestVectorSimilarity,
+          fts_match_count: retrieval.ftsMatchCount,
+          layer1_abstained: true,
+          citations_valid: true,
+          retry_attempted: false,
+        },
       };
     }
 
@@ -149,12 +187,23 @@ export class AnsweringService {
 
     if (firstValidation.ok) {
       return {
-        turn_id: crypto.randomUUID(),
-        status: firstValidation.status,
-        answer_text: firstOutput.answer_text,
-        uncertainty_notes: firstOutput.uncertainty_notes ?? null,
-        citations: firstValidation.citations,
-        excerpts: firstValidation.excerpts,
+        response: {
+          turn_id: crypto.randomUUID(),
+          status: firstValidation.status,
+          answer_text: firstOutput.answer_text,
+          uncertainty_notes: firstOutput.uncertainty_notes ?? null,
+          citations: firstValidation.citations,
+          excerpts: firstValidation.excerpts,
+        },
+        diagnostics: {
+          retrieved_docs: retrievedDocs,
+          retrieved_segment_count: retrieval.segments.length,
+          best_vector_similarity: retrieval.bestVectorSimilarity,
+          fts_match_count: retrieval.ftsMatchCount,
+          layer1_abstained: false,
+          citations_valid: true,
+          retry_attempted: false,
+        },
       };
     }
 
@@ -176,12 +225,23 @@ export class AnsweringService {
 
     if (retryValidation.ok) {
       return {
-        turn_id: crypto.randomUUID(),
-        status: retryValidation.status,
-        answer_text: retryOutput.answer_text,
-        uncertainty_notes: retryOutput.uncertainty_notes ?? null,
-        citations: retryValidation.citations,
-        excerpts: retryValidation.excerpts,
+        response: {
+          turn_id: crypto.randomUUID(),
+          status: retryValidation.status,
+          answer_text: retryOutput.answer_text,
+          uncertainty_notes: retryOutput.uncertainty_notes ?? null,
+          citations: retryValidation.citations,
+          excerpts: retryValidation.excerpts,
+        },
+        diagnostics: {
+          retrieved_docs: retrievedDocs,
+          retrieved_segment_count: retrieval.segments.length,
+          best_vector_similarity: retrieval.bestVectorSimilarity,
+          fts_match_count: retrieval.ftsMatchCount,
+          layer1_abstained: false,
+          citations_valid: true,
+          retry_attempted: true,
+        },
       };
     }
 
@@ -196,13 +256,24 @@ export class AnsweringService {
     );
 
     return {
-      turn_id: crypto.randomUUID(),
-      status: 'ABSTAINED',
-      answer_text:
-        'Response withheld because citations could not be verified against the uploaded case documents.',
-      uncertainty_notes: 'Insufficient verified citation support.',
-      citations: [],
-      excerpts: [],
+      response: {
+        turn_id: crypto.randomUUID(),
+        status: 'ABSTAINED',
+        answer_text:
+          'Response withheld because citations could not be verified against the uploaded case documents.',
+        uncertainty_notes: 'Insufficient verified citation support.',
+        citations: [],
+        excerpts: [],
+      },
+      diagnostics: {
+        retrieved_docs: retrievedDocs,
+        retrieved_segment_count: retrieval.segments.length,
+        best_vector_similarity: retrieval.bestVectorSimilarity,
+        fts_match_count: retrieval.ftsMatchCount,
+        layer1_abstained: false,
+        citations_valid: false,
+        retry_attempted: true,
+      },
     };
   }
 }

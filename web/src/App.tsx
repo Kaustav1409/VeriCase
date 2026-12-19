@@ -1,20 +1,30 @@
 import { useEffect, useState } from 'react';
 import { CasesDashboard } from './pages/CasesDashboard';
 import { CaseWorkspace } from './pages/CaseWorkspace';
+import { EvalScoreboard } from './pages/EvalScoreboard';
 
-function parseCaseIdFromPath(pathname: string): string | null {
+type ActiveRoute =
+  | { kind: 'dashboard' }
+  | { kind: 'case'; caseId: string }
+  | { kind: 'eval' };
+
+function parseRoute(pathname: string): ActiveRoute {
+  if (/^\/eval\/?$/.test(pathname)) {
+    return { kind: 'eval' };
+  }
   const match = pathname.match(/^\/cases\/([^/]+)\/?$/);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (match) {
+    return { kind: 'case', caseId: decodeURIComponent(match[1]) };
+  }
+  return { kind: 'dashboard' };
 }
 
 export function App() {
-  const [activeCaseId, setActiveCaseId] = useState<string | null>(() =>
-    parseCaseIdFromPath(window.location.pathname),
-  );
+  const [route, setRoute] = useState<ActiveRoute>(() => parseRoute(window.location.pathname));
 
   useEffect(() => {
     const onPopState = () => {
-      setActiveCaseId(parseCaseIdFromPath(window.location.pathname));
+      setRoute(parseRoute(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -22,19 +32,44 @@ export function App() {
 
   function navigateToCase(caseId: string) {
     window.history.pushState({}, '', `/cases/${encodeURIComponent(caseId)}`);
-    setActiveCaseId(caseId);
+    setRoute({ kind: 'case', caseId });
   }
 
   function navigateToDashboard() {
     window.history.pushState({}, '', '/');
-    setActiveCaseId(null);
+    setRoute({ kind: 'dashboard' });
   }
 
-  if (activeCaseId) {
-    return <CaseWorkspace caseId={activeCaseId} onBackToCases={navigateToDashboard} />;
+  function navigateToEval() {
+    window.history.pushState({}, '', '/eval');
+    setRoute({ kind: 'eval' });
   }
 
-  return <CasesDashboard onOpenCase={navigateToCase} />;
+  if (route.kind === 'eval') {
+    return (
+      <EvalScoreboard
+        onBackToCases={navigateToDashboard}
+        onOpenCase={navigateToCase}
+      />
+    );
+  }
+
+  if (route.kind === 'case') {
+    return (
+      <CaseWorkspace
+        caseId={route.caseId}
+        onBackToCases={navigateToDashboard}
+        onOpenEval={navigateToEval}
+      />
+    );
+  }
+
+  return (
+    <CasesDashboard
+      onOpenCase={navigateToCase}
+      onOpenEval={navigateToEval}
+    />
+  );
 }
 
 export default App;

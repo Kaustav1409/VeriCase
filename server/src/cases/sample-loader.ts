@@ -1,0 +1,548 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Pool, PoolClient } from 'pg';
+import type { AppConfig } from '../config.js';
+import { withTransaction } from '../db/pool.js';
+import type { DocumentRecord, DocumentRepository } from '../documents/repository.js';
+import type { IngestionQueue } from '../ingestion/queue.js';
+import type { IngestDocumentInput } from '../ingestion/service.js';
+import { validateUploadedFile, type FileValidationResult } from '../ingestion/validator.js';
+import type { CaseRecord, CaseRepository } from './repository.js';
+
+export const SAMPLE_CASE_TITLE = 'Case 042 — Meridian Lab After-Hours Access';
+export const SAMPLE_CASE_DESCRIPTION =
+  'Synthetic fictional forensic benchmark case (FOR06) with 6 evidence files, intentional timeline/camera conflicts, and prompt-injection test data.';
+
+export const SAMPLE_FILENAMES = [
+  'incident_report.pdf',
+  'badge_access.log',
+  'team_chat.txt',
+  'witness_statement_elena.md',
+  'it_audit_notes.txt',
+  'adversarial_email.txt',
+] as const;
+
+export interface SampleFileLoadItem {
+  document_id?: string;
+  filename: string;
+  status: string;
+  error_id?: string;
+  message?: string;
+}
+
+export interface LoadSampleResult {
+  httpStatus: 200 | 201;
+  status: 'READY' | 'QUEUED' | 'PROCESSING' | 'PARTIAL';
+  already_loaded: boolean;
+  case: CaseRecord;
+  documents: DocumentRecord[];
+  results: SampleFileLoadItem[];
+  retried_document_ids: string[];
+}
+
+interface PreparedSampleFile {
+  filename: string;
+  buffer: Buffer;
+  sha256: string;
+  validation: FileValidationResult;
+}
+
+interface PendingQueueJob {
+  input: IngestDocumentInput;
+  isRetry: boolean;
+  resultIndex: number;
+}
+
+function sha256Hex(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function makeSampleError(
+  message: string,
+  statusCode: number,
+  errorId: string,
+  results?: SampleFileLoadItem[],
+): Error {
+  const err = new Error(message) as Error & {
+    statusCode: number;
+    errorId: string;
+    results?: SampleFileLoadItem[];
+  };
+  err.statusCode = statusCode;
+  err.errorId = errorId;
+  if (results) err.results = results;
+  return err;
+}
+
+export class SampleCaseLoader {
+  private inFlightPromise: Promise<LoadSampleResult> | null = null;
+
+  constructor(
+    private readonly pool: Pool,
+    _caseRepo: CaseRepository,
+    private readonly docRepo: DocumentRepository,
+    private readonly queue: IngestionQueue,
+    private readonly cfg: AppConfig,
+  ) {}
+
+  /**
+   * Concurrency-safe entry point:
+   * - In-process: coalesces simultaneous calls on `inFlightPromise`.
+   * - Cross-instance: acquires transaction-scoped PostgreSQL advisory locks
+   *   (`vericase:case-title:<title>` then `<case_id>`) across the entire
+   *   lookup/create/inspect/quota-insert/retry-reset DB phase.
+   */
+  loadSample(): Promise<LoadSampleResult> {
+    if (!this.inFlightPromise) {
+      this.inFlightPromise = this.executeLoad().finally(() => {
+        this.inFlightPromise = null;
+      });
+    }
+    return this.inFlightPromise;
+  }
+
+  private async prepareSampleFiles(): Promise<PreparedSampleFile[]> {
+    const missing: string[] = [];
+    const prepared: PreparedSampleFile[] = [];
+    const maxFileSizeBytes = this.cfg.maxFileSizeMb * 1024 * 1024;
+
+    for (const filename of SAMPLE_FILENAMES) {
+      const fullPath = path.join(this.cfg.sampleDataDir, filename);
+      try {
+        const buffer = await fs.readFile(fullPath);
+        const validation = await validateUploadedFile({
+          originalname: filename,
+          size: buffer.length,
+          buffer,
+          maxFileSizeBytes,
+        });
+        prepared.push({
+          filename,
+          buffer,
+          sha256: sha256Hex(buffer),
+          validation,
+        });
+      } catch {
+        missing.push(filename);
+      }
+    }
+
+    if (missing.length > 0) {
+      throw makeSampleError(
+        `Sample Case 042 files are missing (${missing.join(', ')}). Run npm run generate:case-042 first.`,
+        500,
+        'ERR-SAMPLE-MISSING',
+      );
+    }
+    return prepared;
+  }
+
+  /**
+   * Verifies whether an existing stored document matches the exact generated sample bytes.
+   * Returns:
+   * - 'MATCH': stored file exists and SHA-256 matches the expected sample content
+   * - 'MISSING_FILE': stored file cannot be read from uploadsDir
+   * - 'CONTENT_MISMATCH': size or SHA-256 differs (e.g., user-uploaded file sharing the name)
+   */
+  private async verifyStoredSampleContent(
+    doc: DocumentRecord,
+    sample: PreparedSampleFile,
+  ): Promise<'MATCH' | 'MISSING_FILE' | 'CONTENT_MISMATCH'> {
+    if (doc.size_bytes !== sample.buffer.length) {
+      return 'CONTENT_MISMATCH';
+    }
+    const storedPath = path.join(this.cfg.uploadsDir, doc.stored_name);
+    try {
+      const diskBytes = await fs.readFile(storedPath);
+      return sha256Hex(diskBytes) === sample.sha256 ? 'MATCH' : 'CONTENT_MISMATCH';
+    } catch {
+      return 'MISSING_FILE';
+    }
+  }
+
+  private async findOrCreateCaseInTx(
+    client: PoolClient,
+  ): Promise<{ caseRecord: CaseRecord; created: boolean }> {
+    const existing = await client.query<CaseRecord>(
+      `SELECT case_id, title, description, created_at, updated_at
+       FROM cases
+       WHERE title = $1
+       ORDER BY created_at ASC
+       LIMIT 1`,
+      [SAMPLE_CASE_TITLE],
+    );
+    if (existing.rows[0]) {
+      return { caseRecord: existing.rows[0], created: false };
+    }
+
+    const caseId = crypto.randomUUID();
+    const inserted = await client.query<CaseRecord>(
+      `INSERT INTO cases (case_id, title, description)
+       VALUES ($1, $2, $3)
+       RETURNING case_id, title, description, created_at, updated_at`,
+      [caseId, SAMPLE_CASE_TITLE, SAMPLE_CASE_DESCRIPTION],
+    );
+    return { caseRecord: inserted.rows[0], created: true };
+  }
+
+  private async loadCaseSummaryInTx(
+    client: PoolClient,
+    caseId: string,
+    fallback: CaseRecord,
+  ): Promise<CaseRecord> {
+    const res = await client.query<CaseRecord>(
+      `SELECT c.case_id, c.title, c.description, c.created_at, c.updated_at,
+              COUNT(d.document_id)::int AS document_count,
+              COUNT(d.document_id) FILTER (WHERE d.status = 'INDEXED')::int AS indexed_count
+       FROM cases c
+       LEFT JOIN documents d ON d.case_id = c.case_id
+       WHERE c.case_id = $1
+       GROUP BY c.case_id`,
+      [caseId],
+    );
+    return res.rows[0] ?? fallback;
+  }
+
+  private async executeLoad(): Promise<LoadSampleResult> {
+    // 1. Pre-flight disk read and file validation outside the DB transaction
+    const sampleFiles = await this.prepareSampleFiles();
+    await fs.mkdir(this.cfg.uploadsDir, { recursive: true });
+    const maxCaseSizeBytes = this.cfg.maxCaseSizeMb * 1024 * 1024;
+
+    const writtenDiskPaths: string[] = [];
+    const jobsToEnqueue: PendingQueueJob[] = [];
+
+    let txOutcome: {
+      httpStatus: 200 | 201;
+      status: LoadSampleResult['status'];
+      alreadyLoaded: boolean;
+      caseRecord: CaseRecord;
+      documents: DocumentRecord[];
+      results: SampleFileLoadItem[];
+    };
+
+    try {
+      txOutcome = await withTransaction(this.pool, async (client) => {
+        // Lock 1: Serialize the entire Case 042 sample workflow across all server instances
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+          `vericase:case-title:${SAMPLE_CASE_TITLE}`,
+        ]);
+
+        const { caseRecord, created } = await this.findOrCreateCaseInTx(client);
+        const caseId = caseRecord.case_id;
+
+        // Lock 2: Serialize with per-case manual uploads (createWithinCaseQuota) in consistent order
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [caseId]);
+
+        const existingRes = await client.query<DocumentRecord>(
+          `SELECT * FROM documents
+           WHERE case_id = $1
+           ORDER BY uploaded_at DESC`,
+          [caseId],
+        );
+        const existingDocs = existingRes.rows;
+
+        const existingByName = new Map<string, DocumentRecord[]>();
+        for (const doc of existingDocs) {
+          const list = existingByName.get(doc.filename) ?? [];
+          list.push(doc);
+          existingByName.set(doc.filename, list);
+        }
+
+        const sumRes = await client.query<{ total_bytes: string | number }>(
+          `SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total_bytes
+           FROM documents
+           WHERE case_id = $1`,
+          [caseId],
+        );
+        let runningTotalBytes = Number(sumRes.rows[0]?.total_bytes ?? 0);
+
+        const results: SampleFileLoadItem[] = [];
+        let newlyAcceptedCount = 0;
+        let authenticIndexedCount = 0;
+
+        for (const sample of sampleFiles) {
+          const candidates = existingByName.get(sample.filename) ?? [];
+
+          let matchedDoc: DocumentRecord | null = null;
+          let missingFileDoc: DocumentRecord | null = null;
+          let conflictDoc: DocumentRecord | null = null;
+
+          for (const candidate of candidates) {
+            const check = await this.verifyStoredSampleContent(candidate, sample);
+            if (check === 'MATCH') {
+              matchedDoc = candidate;
+              break;
+            }
+            if (check === 'MISSING_FILE' && !missingFileDoc) {
+              missingFileDoc = candidate;
+            } else if (check === 'CONTENT_MISMATCH' && !conflictDoc) {
+              conflictDoc = candidate;
+            }
+          }
+
+          if (matchedDoc) {
+            if (matchedDoc.status === 'INDEXED') {
+              authenticIndexedCount += 1;
+              results.push({
+                document_id: matchedDoc.document_id,
+                filename: matchedDoc.filename,
+                status: 'INDEXED',
+              });
+              continue;
+            }
+
+            if (
+              matchedDoc.status === 'FAILED' &&
+              sample.validation.ok &&
+              !this.queue.isActive(matchedDoc.document_id)
+            ) {
+              const resetRes = await client.query<DocumentRecord>(
+                `UPDATE documents
+                 SET status = 'QUEUED',
+                     error_message = NULL
+                 WHERE case_id = $1
+                   AND document_id = $2
+                   AND status = 'FAILED'
+                 RETURNING *`,
+                [caseId, matchedDoc.document_id],
+              );
+              const reset = resetRes.rows[0];
+              if (reset) {
+                const resultIndex = results.length;
+                results.push({
+                  document_id: reset.document_id,
+                  filename: reset.filename,
+                  status: 'QUEUED',
+                });
+                jobsToEnqueue.push({
+                  input: {
+                    caseId,
+                    documentId: reset.document_id,
+                    filePath: path.join(this.cfg.uploadsDir, reset.stored_name),
+                    filename: reset.filename,
+                  },
+                  isRetry: true,
+                  resultIndex,
+                });
+                continue;
+              }
+            }
+
+            results.push({
+              document_id: matchedDoc.document_id,
+              filename: matchedDoc.filename,
+              status: matchedDoc.status,
+              ...(matchedDoc.error_message ? { message: matchedDoc.error_message } : {}),
+            });
+            continue;
+          }
+
+          // Existing file with same name has missing stored bytes on disk: preserve & report honestly
+          if (missingFileDoc) {
+            results.push({
+              document_id: missingFileDoc.document_id,
+              filename: missingFileDoc.filename,
+              status: missingFileDoc.status === 'FAILED' ? 'FAILED' : 'REJECTED',
+              error_id: 'ERR-05',
+              message:
+                missingFileDoc.error_message ??
+                `Stored file for "${missingFileDoc.filename}" is missing on disk and cannot be verified or retried.`,
+            });
+            continue;
+          }
+
+          // Existing user-uploaded file shares this filename with different content: never overwrite/delete/retry
+          if (conflictDoc) {
+            results.push({
+              document_id: conflictDoc.document_id,
+              filename: conflictDoc.filename,
+              status: 'REJECTED',
+              error_id: 'ERR-SAMPLE-CONFLICT',
+              message: `Existing document "${conflictDoc.filename}" has different content and was preserved.`,
+            });
+            continue;
+          }
+
+          // No existing document with this filename -> run full production validation + quota + insert
+          if (!sample.validation.ok) {
+            results.push({
+              filename: sample.validation.safeFilename,
+              status: 'REJECTED',
+              error_id: sample.validation.errorId,
+              message: sample.validation.message,
+            });
+            continue;
+          }
+
+          if (runningTotalBytes + sample.buffer.length > maxCaseSizeBytes) {
+            results.push({
+              filename: sample.validation.safeFilename,
+              status: 'REJECTED',
+              error_id: 'ERR-02',
+              message: `Case storage limit of ${this.cfg.maxCaseSizeMb} MB exceeded.`,
+            });
+            continue;
+          }
+
+          const storedName = `${crypto.randomUUID()}${sample.validation.extension}`;
+          const destPath = path.join(this.cfg.uploadsDir, storedName);
+
+          try {
+            await fs.writeFile(destPath, sample.buffer);
+            writtenDiskPaths.push(destPath);
+          } catch {
+            results.push({
+              filename: sample.validation.safeFilename,
+              status: 'REJECTED',
+              error_id: 'ERR-05',
+              message: 'Failed to store sample file on disk.',
+            });
+            continue;
+          }
+
+          const documentId = crypto.randomUUID();
+          const insRes = await client.query<DocumentRecord>(
+            `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED')
+             RETURNING *`,
+            [
+              documentId,
+              caseId,
+              sample.validation.safeFilename,
+              storedName,
+              sample.validation.canonicalMime,
+              sample.buffer.length,
+            ],
+          );
+          const insertedDoc = insRes.rows[0];
+          runningTotalBytes += sample.buffer.length;
+          newlyAcceptedCount += 1;
+
+          const resultIndex = results.length;
+          results.push({
+            document_id: insertedDoc.document_id,
+            filename: insertedDoc.filename,
+            status: 'QUEUED',
+          });
+          jobsToEnqueue.push({
+            input: {
+              caseId,
+              documentId: insertedDoc.document_id,
+              filePath: destPath,
+              filename: insertedDoc.filename,
+            },
+            isRetry: false,
+            resultIndex,
+          });
+        }
+
+        // Roll back newly created empty case atomically if 0 of 6 files succeeded
+        if (created && newlyAcceptedCount === 0) {
+          const firstErr = results.find((r) => r.error_id);
+          throw makeSampleError(
+            firstErr?.message ?? 'Failed to ingest any Case 042 sample files.',
+            firstErr?.error_id === 'ERR-01' || firstErr?.error_id === 'ERR-02' ? 400 : 500,
+            firstErr?.error_id ?? 'ERR-05',
+            results,
+          );
+        }
+
+        const refreshedCase = await this.loadCaseSummaryInTx(client, caseId, caseRecord);
+        const finalDocsRes = await client.query<DocumentRecord>(
+          `SELECT * FROM documents
+           WHERE case_id = $1
+           ORDER BY uploaded_at DESC`,
+          [caseId],
+        );
+
+        // Fast path: all 6 sample files are content-verified and INDEXED
+        if (!created && authenticIndexedCount === SAMPLE_FILENAMES.length && jobsToEnqueue.length === 0) {
+          return {
+            httpStatus: 200,
+            status: 'READY',
+            alreadyLoaded: true,
+            caseRecord: refreshedCase,
+            documents: finalDocsRes.rows,
+            results: [],
+          };
+        }
+
+        const hasRejectionsOrFailures = results.some(
+          (r) => r.status === 'REJECTED' || r.status === 'FAILED',
+        );
+        const overallStatus: LoadSampleResult['status'] = hasRejectionsOrFailures
+          ? 'PARTIAL'
+          : created
+            ? 'QUEUED'
+            : 'PROCESSING';
+
+        return {
+          httpStatus: created ? 201 : 200,
+          status: overallStatus,
+          alreadyLoaded: false,
+          caseRecord: refreshedCase,
+          documents: finalDocsRes.rows,
+          results,
+        };
+      });
+    } catch (err) {
+      // Clean up any disk files written before transaction rollback/failure
+      await Promise.all(
+        writtenDiskPaths.map((filePath) => fs.unlink(filePath).catch(() => undefined)),
+      );
+      throw err;
+    }
+
+    // 2. Enqueue committed jobs ONLY after transaction COMMIT.
+    //    If enqueue fails while the doc is not active in the queue, mark it FAILED so it is never stuck in QUEUED.
+    const retriedDocumentIds: string[] = [];
+    let enqueueFailureOccurred = false;
+
+    for (const job of jobsToEnqueue) {
+      let enqueued = false;
+      try {
+        enqueued = this.queue.enqueue(job.input);
+      } catch {
+        enqueued = false;
+      }
+
+      if (enqueued) {
+        if (job.isRetry) {
+          retriedDocumentIds.push(job.input.documentId);
+        }
+      } else if (!this.queue.isActive(job.input.documentId)) {
+        enqueueFailureOccurred = true;
+        const failMsg = 'Failed to enqueue document for ingestion. Please retry.';
+        await this.docRepo.updateStatus(job.input.caseId, job.input.documentId, 'FAILED', {
+          errorMessage: failMsg,
+        });
+        txOutcome.results[job.resultIndex] = {
+          document_id: job.input.documentId,
+          filename: job.input.filename,
+          status: 'FAILED',
+          error_id: 'ERR-05',
+          message: failMsg,
+        };
+      }
+    }
+
+    let finalDocuments = txOutcome.documents;
+    let finalStatus = txOutcome.status;
+    if (enqueueFailureOccurred) {
+      finalDocuments = await this.docRepo.listByCase(txOutcome.caseRecord.case_id);
+      finalStatus = 'PARTIAL';
+    }
+
+    return {
+      httpStatus: txOutcome.httpStatus,
+      status: finalStatus,
+      already_loaded: txOutcome.alreadyLoaded,
+      case: txOutcome.caseRecord,
+      documents: finalDocuments,
+      results: txOutcome.results,
+      retried_document_ids: retriedDocumentIds,
+    };
+  }
+}

@@ -42,6 +42,9 @@ const ConfigSchema = z.object({
   uploadsDir: z
     .string()
     .default(path.resolve(__dirname, '../../uploads')),
+  sampleDataDir: z
+    .string()
+    .default(path.resolve(__dirname, '../../sample-data/case-042')),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -74,6 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     aiTimeoutMs: env.AI_TIMEOUT_MS,
     evalPacingMs: env.EVAL_PACING_MS,
     uploadsDir: env.UPLOADS_DIR,
+    sampleDataDir: env.SAMPLE_DATA_DIR,
   });
 }
 

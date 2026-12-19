@@ -5,10 +5,14 @@ import { createAskRouter } from './answering/routes.js';
 import { AnsweringService } from './answering/service.js';
 import { CaseRepository } from './cases/repository.js';
 import { createCasesRouter } from './cases/routes.js';
+import { SampleCaseLoader } from './cases/sample-loader.js';
 import type { AppConfig } from './config.js';
 import { DocumentRepository } from './documents/repository.js';
 import { createDocumentsRouter } from './documents/routes.js';
 import type { EmbeddingProvider } from './embedding-adapter/types.js';
+import { EvalRepository } from './eval/repository.js';
+import { createEvalRouter } from './eval/routes.js';
+import { EvalService } from './eval/service.js';
 import { IngestionQueue } from './ingestion/queue.js';
 import { IngestionService } from './ingestion/service.js';
 import type { LlmProvider } from './llm-adapter/types.js';
@@ -46,8 +50,23 @@ export function createApp(deps: AppDeps): Express {
     deps.cfg.ingestionConcurrency,
   );
   const answering = new AnsweringService(docRepo, hybridRetrieval, deps.llm, deps.cfg);
+  const sampleLoader = new SampleCaseLoader(deps.pool, caseRepo, docRepo, queue, deps.cfg);
+  const evalRepo = new EvalRepository(deps.pool);
+  const evalService = new EvalService(
+    deps.pool,
+    caseRepo,
+    docRepo,
+    answering,
+    evalRepo,
+    deps.cfg,
+    {
+      embeddingModelId: deps.embedder.modelId,
+      llmModelId: deps.llm.modelId,
+    },
+  );
 
   app.locals.ingestionQueue = queue;
+  app.locals.evalService = evalService;
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -58,16 +77,22 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.use('/cases', createCasesRouter(caseRepo));
+  app.use('/cases', createCasesRouter(caseRepo, sampleLoader));
   app.use(
     '/cases/:id/documents',
     createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg }),
   );
   app.use('/cases/:id/ask', createAskRouter({ caseRepo, answering }));
+  app.use('/eval', createEvalRouter(evalService));
 
   // Global error handler — never leak stack traces or raw provider secrets (Rule 7)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const typed = err as { statusCode?: number; errorId?: string; message?: string };
+    const typed = err as {
+      statusCode?: number;
+      errorId?: string;
+      message?: string;
+      results?: unknown;
+    };
     const status = typed.statusCode ?? 500;
     const errorId = typed.errorId ?? 'ERR-INTERNAL';
     const message =
@@ -76,7 +101,11 @@ export function createApp(deps: AppDeps): Express {
         : 'An unexpected server error occurred. Please try again.';
 
     console.error(JSON.stringify({ level: 'error', error_id: errorId, status }));
-    res.status(status).json({ error_id: errorId, message });
+    const body: Record<string, unknown> = { error_id: errorId, message };
+    if (typed.errorId && typed.results !== undefined) {
+      body.results = typed.results;
+    }
+    res.status(status).json(body);
   });
 
   return app;
