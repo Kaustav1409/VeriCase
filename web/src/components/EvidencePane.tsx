@@ -64,15 +64,15 @@ export function EvidencePane({
   return (
     <aside
       aria-label="Case Evidence Explorer"
-      className="flex h-full flex-col border-r border-slate-800 bg-navy-850"
+      className="flex h-full flex-col border-r border-ash-700 bg-obsidian-900"
     >
-      <div className="border-b border-slate-800 p-3.5">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+      <div className="border-b border-ash-700 p-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-clue-400">
             Case Evidence ({documents.length})
           </h2>
           {hasInFlight && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-teal-300" aria-live="polite">
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-clue-300" aria-live="polite">
               <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
               Syncing
             </span>
@@ -81,16 +81,14 @@ export function EvidencePane({
 
         {/* 50 MB Per-Case Quota Meter */}
         <div className="mb-3">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+          <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-muted">
             <span>Case Storage</span>
-            <span>
-              {formatBytes(totalBytes)} / 50 MB
-            </span>
+            <span>{formatBytes(totalBytes)} / 50 MB</span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-navy-950">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian-950 border border-ash-700/60">
             <div
               className={`h-full rounded-full transition-all ${
-                pctUsed >= 90 ? 'bg-rose-500' : pctUsed >= 70 ? 'bg-amber-400' : 'bg-teal-400'
+                pctUsed >= 90 ? 'bg-crimson-500' : pctUsed >= 70 ? 'bg-clue-400' : 'bg-verified'
               }`}
               style={{ width: `${pctUsed}%` }}
             />
@@ -100,13 +98,13 @@ export function EvidencePane({
         <UploadDropzone caseId={caseId} onUploaded={onRefresh} />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+      <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5">
         {(error || actionError) && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200"
+            className="flex items-start gap-2 rounded-lg border border-crimson-600/50 bg-crimson-950/60 p-2.5 text-xs text-ivory"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-crimson-400" aria-hidden="true" />
             <span>{actionError ?? error}</span>
           </div>
         )}
@@ -114,14 +112,14 @@ export function EvidencePane({
         {loading && documents.length === 0 ? (
           <div className="space-y-2" aria-busy="true">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-16 animate-pulse rounded-lg bg-navy-800" />
+              <div key={n} className="h-16 animate-pulse rounded-lg bg-obsidian-800" />
             ))}
           </div>
         ) : documents.length === 0 ? (
-          <div className="rounded-lg border border-slate-800 bg-navy-900/50 p-5 text-center">
-            <FolderOpen className="mx-auto h-7 w-7 text-slate-500" aria-hidden="true" />
-            <p className="mt-2 text-xs font-semibold text-slate-300">No evidence uploaded yet</p>
-            <p className="mt-1 text-[11px] text-slate-400">
+          <div className="rounded-lg border border-ash-700 bg-obsidian-950/60 p-5 text-center">
+            <FolderOpen className="mx-auto h-7 w-7 text-muted" aria-hidden="true" />
+            <p className="mt-2 text-xs font-semibold text-ivory">No evidence uploaded yet</p>
+            <p className="mt-1 text-[11px] text-muted">
               Upload fictional reports, logs, or transcripts above to start investigating.
             </p>
           </div>

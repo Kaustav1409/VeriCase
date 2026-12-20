@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PageSlashTransition } from './components/PageSlashTransition';
 import { CasesDashboard } from './pages/CasesDashboard';
 import { CaseWorkspace } from './pages/CaseWorkspace';
 import { EvalScoreboard } from './pages/EvalScoreboard';
@@ -45,30 +46,30 @@ export function App() {
     setRoute({ kind: 'eval' });
   }
 
-  if (route.kind === 'eval') {
-    return (
-      <EvalScoreboard
-        onBackToCases={navigateToDashboard}
-        onOpenCase={navigateToCase}
-      />
-    );
-  }
-
-  if (route.kind === 'case') {
-    return (
-      <CaseWorkspace
-        caseId={route.caseId}
-        onBackToCases={navigateToDashboard}
-        onOpenEval={navigateToEval}
-      />
-    );
-  }
+  const transitionKey =
+    route.kind === 'case' ? `case-${route.caseId}` : route.kind;
 
   return (
-    <CasesDashboard
-      onOpenCase={navigateToCase}
-      onOpenEval={navigateToEval}
-    />
+    <>
+      <PageSlashTransition transitionKey={transitionKey} />
+      {route.kind === 'eval' ? (
+        <EvalScoreboard
+          onBackToCases={navigateToDashboard}
+          onOpenCase={navigateToCase}
+        />
+      ) : route.kind === 'case' ? (
+        <CaseWorkspace
+          caseId={route.caseId}
+          onBackToCases={navigateToDashboard}
+          onOpenEval={navigateToEval}
+        />
+      ) : (
+        <CasesDashboard
+          onOpenCase={navigateToCase}
+          onOpenEval={navigateToEval}
+        />
+      )}
+    </>
   );
 }
 

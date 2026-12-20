@@ -3,25 +3,217 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --bg-primary: #070709;
+    --bg-secondary: #0E0E12;
+    --bg-elevated: #18181F;
+    --border-subtle: #2A2A35;
+    --accent-crimson: #FF2A4B;
+    --accent-crimson-deep: #D91E3E;
+    --accent-amber: #E2A856;
+    --text-main: #E6E6EC;
+    --text-muted: #8E8E9E;
+    --status-verified: #5DD39E;
+  }
+
   html,
   body,
   #root {
     height: 100%;
+    color-scheme: dark;
+    background-color: var(--bg-primary);
+    color: #F2F2F7;
+  }
+
+  /* Guarantee crisp, dark-surface high-contrast typed text across every input, textarea, and select */
+  input,
+  textarea,
+  select {
+    color-scheme: dark;
+    background-color: #16161E;
+    color: #FFFFFF;
+    caret-color: #FF2A4B;
+  }
+
+  input:focus,
+  textarea:focus,
+  select:focus {
+    background-color: #1B1B24;
+    color: #FFFFFF;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #A4A4B8;
+    opacity: 1;
+  }
+
+  option {
+    background-color: #131318;
+    color: #FFFFFF;
   }
 }
 
-/* Subtle dark forensic scrollbars */
+/* Deep Cyber-Noir Atmospheric Backdrop */
+.forensic-backdrop {
+  background-color: #070709;
+  background-image:
+    radial-gradient(ellipse 62% 52% at 50% 8%, rgba(255, 42, 75, 0.18), transparent 68%),
+    radial-gradient(ellipse 42% 38% at 85% 25%, rgba(168, 42, 255, 0.08), transparent 72%),
+    radial-gradient(ellipse 46% 36% at 15% 75%, rgba(226, 168, 86, 0.06), transparent 70%),
+    linear-gradient(180deg, #070709 0%, #0C0C10 50%, #070709 100%);
+}
+
+/* Technical forensic board grid */
+.forensic-grid {
+  background-color: #09090D;
+  background-image:
+    linear-gradient(to right, rgba(255, 42, 75, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 42, 75, 0.045) 1px, transparent 1px),
+    radial-gradient(circle at 50% 0%, rgba(255, 42, 75, 0.12), transparent 62%);
+  background-size: 30px 30px, 30px 30px, 100% 100%;
+}
+
+/* Restrained SVG noise film grain */
+.film-grain {
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+}
+
+/* Cyber chamfered HUD panel corners */
+.cyber-cut {
+  clip-path: polygon(
+    14px 0,
+    100% 0,
+    100% calc(100% - 14px),
+    calc(100% - 14px) 100%,
+    0 100%,
+    0 14px
+  );
+}
+
+.cyber-cut-sm {
+  clip-path: polygon(
+    9px 0,
+    100% 0,
+    100% calc(100% - 9px),
+    calc(100% - 9px) 100%,
+    0 100%,
+    0 9px
+  );
+}
+
+/* Interactive mouse-tracking spotlight & fracture hover card */
+.dossier-card {
+  position: relative;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 260ms ease,
+    background-color 220ms ease;
+}
+
+.dossier-card::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 42, 75, 0.16),
+    transparent 65%
+  );
+  transition: opacity 240ms ease;
+}
+
+.dossier-card:hover {
+  transform: translateY(-4px) scale(1.01);
+}
+
+.dossier-card:hover::after {
+  opacity: 1;
+}
+
+/* Razor-edge sheen sweep on cyber buttons */
+.razor-btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.razor-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.32) 50%,
+    transparent 100%
+  );
+  transform: skewX(-24deg);
+  transition: left 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.razor-btn:hover::before {
+  left: 165%;
+}
+
+.razor-btn:hover {
+  transform: translateY(-1px);
+}
+
+.razor-btn:active {
+  transform: translateY(0px) scale(0.985);
+}
+
+/* Giant poster outline / glow text for hero background */
+.poster-wordmark {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(242, 236, 228, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 28px rgba(255, 42, 75, 0.28));
+}
+
+/* Custom dark obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b1220;
+  background: #070709;
 }
 ::-webkit-scrollbar-thumb {
-  background: #253856;
+  background: #2A2A35;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334e75;
+  background: #FF2A4B;
+}
+
+/* Accessibility: respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .dossier-card:hover,
+  .razor-btn:hover {
+    transform: none;
+  }
 }

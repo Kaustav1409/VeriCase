@@ -19,14 +19,14 @@ function HighlightedExcerptBody({ excerpt }: { excerpt: ExcerptItem }) {
 
   return (
     <pre
-      className={`whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-navy-950/90 p-3 text-xs leading-relaxed text-slate-200 ${
+      className={`whitespace-pre-wrap break-words rounded-lg border border-ash-700/80 bg-obsidian-950 p-3 text-xs leading-relaxed text-ink ${
         isLogLike ? 'font-mono' : 'font-sans'
       }`}
     >
       {slices.hasHighlight ? (
         <>
           {slices.before}
-          <mark className="rounded bg-amber-400/30 px-0.5 text-amber-100 ring-1 ring-amber-400/60">
+          <mark className="rounded bg-clue-400/30 px-0.5 text-ivory ring-1 ring-clue-400/70">
             {slices.highlighted}
           </mark>
           {slices.after}
@@ -67,15 +67,15 @@ export function ExcerptInspector({
   return (
     <aside
       aria-label="Evidence Excerpt Inspector"
-      className="flex h-full flex-col border-l border-slate-800 bg-navy-850"
+      className="flex h-full flex-col border-l border-ash-700 bg-obsidian-900"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-ash-700 px-4 py-3">
         <div>
-          <h2 className="text-xs font-bold uppercase tracking-wider text-teal-300">
+          <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-clue-400">
             Evidence Excerpt Inspector
           </h2>
-          <p className="text-[11px] text-slate-400">
-            Verbatim source passages &amp; verified highlights
+          <p className="text-[11px] text-muted">
+            Verbatim source passages &amp; FR-21 highlights
           </p>
         </div>
 
@@ -85,18 +85,18 @@ export function ExcerptInspector({
               type="button"
               onClick={() => stepCitation(-1)}
               aria-label="Previous citation excerpt"
-              className="rounded border border-slate-700 bg-navy-900 p-1 text-slate-300 hover:border-teal-500/50 hover:text-white focus:outline-none focus:ring-2 focus:ring-teal-400"
+              className="rounded border border-ash-700 bg-obsidian-950 p-1 text-ink hover:border-clue-400/60 hover:text-ivory focus:outline-none focus:ring-2 focus:ring-clue-400"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="px-1 font-mono text-[11px] text-slate-400">
+            <span className="px-1 font-mono text-[11px] text-muted">
               {currentIdx >= 0 ? currentIdx + 1 : 1}/{excerpts.length}
             </span>
             <button
               type="button"
               onClick={() => stepCitation(1)}
               aria-label="Next citation excerpt"
-              className="rounded border border-slate-700 bg-navy-900 p-1 text-slate-300 hover:border-teal-500/50 hover:text-white focus:outline-none focus:ring-2 focus:ring-teal-400"
+              className="rounded border border-ash-700 bg-obsidian-950 p-1 text-ink hover:border-clue-400/60 hover:text-ivory focus:outline-none focus:ring-2 focus:ring-clue-400"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -104,23 +104,23 @@ export function ExcerptInspector({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+      <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
         {!selectedTurn || !selectedTurn.response ? (
-          <div className="mt-8 rounded-xl border border-slate-800 bg-navy-900/50 p-5 text-center">
-            <BookOpen className="mx-auto h-7 w-7 text-slate-500" aria-hidden="true" />
-            <p className="mt-2 text-xs font-semibold text-slate-300">No citation selected</p>
-            <p className="mt-1 text-[11px] text-slate-400">
-              Ask a question and click any inline <span className="font-mono text-teal-300">[1]</span>{' '}
+          <div className="mt-8 rounded-xl border border-ash-700 bg-obsidian-950/60 p-5 text-center">
+            <BookOpen className="mx-auto h-7 w-7 text-muted" aria-hidden="true" />
+            <p className="mt-2 text-xs font-semibold text-ivory">No citation selected</p>
+            <p className="mt-1 text-[11px] text-muted">
+              Ask a question and click any inline <span className="font-mono text-clue-400">[1]</span>{' '}
               citation pill to inspect the exact verbatim source excerpt here.
             </p>
           </div>
         ) : isAbstained || excerpts.length === 0 ? (
-          <div className="mt-6 rounded-xl border border-amber-500/30 bg-amber-950/20 p-5 text-center">
-            <Ban className="mx-auto h-7 w-7 text-amber-400" aria-hidden="true" />
-            <p className="mt-2 text-xs font-semibold text-amber-200">
+          <div className="mt-6 rounded-xl border border-clue-400/35 bg-obsidian-950/80 p-5 text-center">
+            <Ban className="mx-auto h-7 w-7 text-clue-400" aria-hidden="true" />
+            <p className="mt-2 text-xs font-semibold text-clue-300">
               No supporting evidence excerpts
             </p>
-            <p className="mt-1 text-[11px] text-slate-400">
+            <p className="mt-1 text-[11px] text-muted">
               VeriCase abstained because the uploaded case files did not contain sufficient
               verified evidence to support an answer.
             </p>
@@ -145,8 +145,8 @@ export function ExcerptInspector({
                 onClick={() => onSelectCitation(ex.citation_number)}
                 className={`rounded-xl border p-3 transition-all cursor-pointer ${
                   isActive
-                    ? 'border-amber-400 bg-navy-800 ring-1 ring-amber-400/40'
-                    : 'border-slate-800 bg-navy-800/60 hover:border-slate-700'
+                    ? 'border-clue-400 bg-obsidian-800 shadow-amber-glow'
+                    : 'border-ash-700/80 bg-obsidian-800/60 hover:border-ash-600'
                 }`}
               >
                 <div className="mb-2 flex items-start justify-between gap-2">
@@ -154,22 +154,25 @@ export function ExcerptInspector({
                     <span
                       className={`inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 font-mono text-xs font-bold ${
                         isActive
-                          ? 'bg-amber-400 text-navy-950'
-                          : 'bg-teal-500/20 text-teal-300 border border-teal-500/35'
+                          ? 'bg-clue-400 text-obsidian-950'
+                          : 'border border-crimson-600/45 bg-crimson-950/70 text-ivory'
                       }`}
                     >
                       [{ex.citation_number}]
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-white flex items-center gap-1" title={ex.filename}>
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-teal-400" aria-hidden="true" />
+                      <p
+                        className="flex items-center gap-1 truncate font-mono text-xs font-semibold text-ivory"
+                        title={ex.filename}
+                      >
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-clue-400" aria-hidden="true" />
                         <span className="truncate">{ex.filename}</span>
                       </p>
-                      <p className="text-[11px] font-mono text-teal-300/90">{ex.location}</p>
+                      <p className="font-mono text-[11px] text-clue-300">{ex.location}</p>
                     </div>
                   </div>
                   {hasVerifiedHighlight && (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-clue-400/45 bg-clue-400/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-clue-300">
                       <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
                       Verified Match
                     </span>

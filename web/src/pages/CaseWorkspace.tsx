@@ -1,9 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, BookOpen, FolderOpen, MessageSquare, PanelLeft } from 'lucide-react';
+import {
+  AlertCircle,
+  BookOpen,
+  ClipboardList,
+  Clock,
+  FileSearch,
+  FolderOpen,
+  MessageSquare,
+  Network,
+  PanelLeft,
+  ShieldCheck,
+} from 'lucide-react';
 import { api, ApiClientError } from '../api/client';
 import type { CaseRecord, SessionTurn } from '../api/types';
+import { CaseBriefing, type WorkspaceView } from '../components/CaseBriefing';
+import { EvidenceExplorer } from '../components/EvidenceExplorer';
 import { EvidencePane } from '../components/EvidencePane';
 import { ExcerptInspector } from '../components/ExcerptInspector';
+import { FindingsPanel } from '../components/FindingsPanel';
+import { InvestigationBoard } from '../components/InvestigationBoard';
+import { InvestigationTimeline } from '../components/InvestigationTimeline';
+import { NoirAtmosphere } from '../components/NoirAtmosphere';
+import { PageSlashTransition } from '../components/PageSlashTransition';
 import { QueryPane } from '../components/QueryPane';
 import { TopNav } from '../components/TopNav';
 import { useDocumentsPolling } from '../hooks/useDocumentsPolling';
@@ -14,17 +32,31 @@ interface CaseWorkspaceProps {
   onOpenEval?: () => void;
 }
 
+const WORKSPACE_TABS: Array<{
+  id: WorkspaceView;
+  label: string;
+  Icon: typeof MessageSquare;
+}> = [
+  { id: 'interrogation', label: 'Interrogation', Icon: MessageSquare },
+  { id: 'briefing', label: 'Briefing', Icon: ClipboardList },
+  { id: 'evidence', label: 'Evidence', Icon: FileSearch },
+  { id: 'board', label: 'Investigation Board', Icon: Network },
+  { id: 'timeline', label: 'Timeline', Icon: Clock },
+  { id: 'findings', label: 'Findings', Icon: ShieldCheck },
+];
+
 export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspaceProps) {
   const [caseInfo, setCaseInfo] = useState<CaseRecord | null>(null);
   const [caseLoading, setCaseLoading] = useState(true);
   const [caseNotFound, setCaseNotFound] = useState<string | null>(null);
 
+  const [activeView, setActiveView] = useState<WorkspaceView>('interrogation');
   const [turns, setTurns] = useState<SessionTurn[]>([]);
   const [asking, setAsking] = useState(false);
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
   const [selectedCitationNumber, setSelectedCitationNumber] = useState<number | null>(null);
 
-  // Responsive controls: tablet drawer & mobile tabs
+  // Responsive controls for the 3-pane Interrogation view
   const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'evidence' | 'ask' | 'excerpts'>('ask');
 
@@ -34,6 +66,7 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
   // Reset case-scoped UI state immediately on caseId switch (strict isolation in UI)
   useEffect(() => {
     activeCaseRef.current = caseId;
+    setActiveView('interrogation');
     setTurns([]);
     setAsking(false);
     setSelectedTurnId(null);
@@ -119,21 +152,28 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
     setMobileTab('excerpts');
   }
 
+  function handleInspectFromFindings(turnId: string, citationNumber?: number) {
+    setSelectedTurnId(turnId);
+    setSelectedCitationNumber(citationNumber ?? null);
+    setActiveView('interrogation');
+    setMobileTab('excerpts');
+  }
+
   const selectedTurn = turns.find((t) => t.id === selectedTurnId) ?? null;
 
   if (!caseLoading && caseNotFound) {
     return (
-      <div className="flex min-h-screen flex-col bg-navy-900">
-        <TopNav onBackToCases={onBackToCases} />
+      <div className="flex min-h-screen flex-col forensic-backdrop">
+        <TopNav onBackToCases={onBackToCases} onOpenEval={onOpenEval} />
         <main className="flex flex-1 items-center justify-center p-6">
-          <div className="max-w-md rounded-2xl border border-slate-800 bg-navy-850 p-8 text-center">
-            <AlertCircle className="mx-auto h-10 w-10 text-rose-400" aria-hidden="true" />
-            <h1 className="mt-3 text-lg font-bold text-white">Case Not Found</h1>
-            <p className="mt-2 text-sm text-slate-400">{caseNotFound}</p>
+          <div className="max-w-md rounded-2xl border border-ash-700 bg-obsidian-900 p-8 text-center shadow-dossier">
+            <AlertCircle className="mx-auto h-10 w-10 text-crimson-400" aria-hidden="true" />
+            <h1 className="mt-3 font-display text-xl font-bold text-ivory">Case Not Found</h1>
+            <p className="mt-2 text-sm text-muted">{caseNotFound}</p>
             <button
               type="button"
               onClick={onBackToCases}
-              className="mt-5 rounded-lg bg-teal-500 px-4 py-2 text-sm font-bold text-navy-950 hover:bg-teal-400"
+              className="mt-5 rounded-lg bg-crimson-600 px-4 py-2 text-xs font-bold uppercase tracking-wider text-ivory hover:bg-crimson-500"
             >
               Return to Cases Dashboard
             </button>
@@ -144,7 +184,9 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-navy-900">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-obsidian-950">
+      <NoirAtmosphere />
+      <PageSlashTransition transitionKey={`view-${activeView}`} />
       <TopNav
         activeCaseTitle={caseInfo?.title ?? (caseLoading ? 'Loading case...' : 'Case Workspace')}
         indexedCount={docs.indexedCount}
@@ -154,99 +196,195 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
         onOpenEval={onOpenEval}
       />
 
-      {/* Tablet Evidence Drawer Toggle (md..xl) */}
-      <div className="hidden md:flex xl:hidden items-center justify-between border-b border-slate-800 bg-navy-950 px-4 py-1.5">
-        <button
-          type="button"
-          onClick={() => setTabletDrawerOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-navy-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-teal-500/50"
-        >
-          <PanelLeft className="h-3.5 w-3.5 text-teal-400" aria-hidden="true" />
-          {tabletDrawerOpen ? 'Hide Evidence Explorer' : `Show Evidence Explorer (${docs.documents.length})`}
-        </button>
-      </div>
+      {/* Investigation Mode Sub-Navigation Bar */}
+      <nav
+        aria-label="Case Investigation Views"
+        className="relative z-20 flex items-center gap-1 overflow-x-auto border-b border-ash-700 bg-obsidian-900/90 px-4 backdrop-blur-md"
+      >
+        {WORKSPACE_TABS.map(({ id, label, Icon }) => {
+          const isActive = activeView === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveView(id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-crimson-500 ${
+                isActive ? 'text-ivory' : 'text-muted hover:text-ink'
+              }`}
+            >
+              <Icon
+                className={`h-3.5 w-3.5 ${isActive ? 'text-crimson-400' : 'text-muted'}`}
+                aria-hidden="true"
+              />
+              <span>{label}</span>
+              {id === 'evidence' && (
+                <span className="rounded bg-obsidian-950 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                  {docs.documents.length}
+                </span>
+              )}
+              {id === 'findings' && turns.length > 0 && (
+                <span className="rounded bg-crimson-950 px-1.5 py-0.5 font-mono text-[10px] text-crimson-400">
+                  {turns.length}
+                </span>
+              )}
+              {isActive && (
+                <span className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-crimson-500" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Mobile Tab Bar (< md) */}
-      <div className="flex md:hidden border-b border-slate-800 bg-navy-950">
-        {(
-          [
-            { id: 'evidence', label: `Evidence (${docs.documents.length})`, Icon: FolderOpen },
-            { id: 'ask', label: 'Ask & Verify', Icon: MessageSquare },
-            { id: 'excerpts', label: 'Excerpts', Icon: BookOpen },
-          ] as const
-        ).map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setMobileTab(id)}
-            className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              mobileTab === id
-                ? 'border-teal-400 text-teal-300 bg-navy-900'
-                : 'border-transparent text-slate-400'
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </div>
+      {/* Secondary Views (Briefing / Evidence / Board / Timeline / Findings) */}
+      {activeView === 'briefing' && (
+        <main className="relative z-10 flex-1 overflow-hidden">
+          <CaseBriefing
+            caseInfo={caseInfo}
+            documents={docs.documents}
+            turns={turns}
+            totalBytes={docs.totalBytes}
+            onSwitchView={setActiveView}
+          />
+        </main>
+      )}
 
-      {/* Main 3-Pane Investigative Workbench */}
-      <main className="relative flex flex-1 overflow-hidden">
-        {/* LEFT PANE: Case & Evidence Explorer */}
-        <div
-          className={`${
-            mobileTab === 'evidence' ? 'block w-full' : 'hidden'
-          } ${
-            tabletDrawerOpen
-              ? 'md:block md:absolute md:inset-y-0 md:left-0 md:z-30 md:w-80 md:shadow-2xl'
-              : 'md:hidden'
-          } xl:static xl:block xl:w-[27%] xl:min-w-[300px] xl:max-w-[380px] h-full`}
-        >
-          <EvidencePane
+      {activeView === 'evidence' && (
+        <main className="relative z-10 flex-1 overflow-hidden">
+          <EvidenceExplorer
             caseId={caseId}
             documents={docs.documents}
+            turns={turns}
+            totalBytes={docs.totalBytes}
             loading={docs.loading}
             error={docs.error}
-            totalBytes={docs.totalBytes}
-            hasInFlight={docs.hasInFlight}
             onRefresh={() => void docs.refresh(true)}
+            onGoToInterrogation={() => setActiveView('interrogation')}
           />
-        </div>
+        </main>
+      )}
 
-        {/* CENTER PANE: Investigator Query & Answer */}
-        <div
-          className={`${
-            mobileTab === 'ask' ? 'flex w-full' : 'hidden'
-          } md:flex md:flex-1 h-full min-w-0`}
-        >
-          <div className="h-full w-full">
-            <QueryPane
-              indexedCount={docs.indexedCount}
-              turns={turns}
-              asking={asking}
-              selectedTurnId={selectedTurnId}
-              selectedCitationNumber={selectedCitationNumber}
-              onAsk={(q) => void handleAsk(q)}
-              onSelectTurn={handleSelectTurn}
-              onSelectCitation={handleSelectCitation}
-            />
+      {activeView === 'board' && (
+        <main className="relative z-10 flex-1 overflow-hidden">
+          <InvestigationBoard caseId={caseId} documents={docs.documents} />
+        </main>
+      )}
+
+      {activeView === 'timeline' && (
+        <main className="relative z-10 flex-1 overflow-hidden">
+          <InvestigationTimeline documents={docs.documents} turns={turns} />
+        </main>
+      )}
+
+      {activeView === 'findings' && (
+        <main className="relative z-10 flex-1 overflow-hidden">
+          <FindingsPanel
+            caseId={caseId}
+            turns={turns}
+            onInspectTurn={handleInspectFromFindings}
+          />
+        </main>
+      )}
+
+      {/* Default 3-Pane Interrogation Workbench */}
+      {activeView === 'interrogation' && (
+        <>
+          {/* Tablet Evidence Drawer Toggle (md..xl) */}
+          <div className="hidden items-center justify-between border-b border-ash-700 bg-obsidian-950 px-4 py-1.5 md:flex xl:hidden">
+            <button
+              type="button"
+              onClick={() => setTabletDrawerOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-ash-700 bg-obsidian-800 px-2.5 py-1 text-xs font-semibold text-ink hover:border-crimson-600/60"
+            >
+              <PanelLeft className="h-3.5 w-3.5 text-clue-400" aria-hidden="true" />
+              {tabletDrawerOpen
+                ? 'Hide Evidence Explorer'
+                : `Show Evidence Explorer (${docs.documents.length})`}
+            </button>
           </div>
-        </div>
 
-        {/* RIGHT PANE: Verbatim Evidence Excerpt Inspector */}
-        <div
-          className={`${
-            mobileTab === 'excerpts' ? 'block w-full' : 'hidden'
-          } md:block md:w-[36%] xl:w-[31%] xl:min-w-[320px] xl:max-w-[440px] h-full`}
-        >
-          <ExcerptInspector
-            selectedTurn={selectedTurn}
-            selectedCitationNumber={selectedCitationNumber}
-            onSelectCitation={(num) => setSelectedCitationNumber(num)}
-          />
-        </div>
-      </main>
+          {/* Mobile Tab Bar (< md) */}
+          <div className="flex border-b border-ash-700 bg-obsidian-950 md:hidden">
+            {(
+              [
+                { id: 'evidence', label: `Evidence (${docs.documents.length})`, Icon: FolderOpen },
+                { id: 'ask', label: 'Ask & Verify', Icon: MessageSquare },
+                { id: 'excerpts', label: 'Excerpts', Icon: BookOpen },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMobileTab(id)}
+                className={`flex flex-1 items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition-colors ${
+                  mobileTab === id
+                    ? 'border-crimson-500 bg-obsidian-900 text-ivory'
+                    : 'border-transparent text-muted'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <main className="relative z-10 flex flex-1 overflow-hidden">
+            {/* LEFT PANE: Case & Evidence Explorer */}
+            <div
+              className={`${
+                mobileTab === 'evidence' ? 'block w-full' : 'hidden'
+              } ${
+                tabletDrawerOpen
+                  ? 'md:absolute md:inset-y-0 md:left-0 md:z-30 md:block md:w-80 md:shadow-2xl'
+                  : 'md:hidden'
+              } h-full xl:static xl:block xl:w-[27%] xl:min-w-[300px] xl:max-w-[380px]`}
+            >
+              <EvidencePane
+                caseId={caseId}
+                documents={docs.documents}
+                loading={docs.loading}
+                error={docs.error}
+                totalBytes={docs.totalBytes}
+                hasInFlight={docs.hasInFlight}
+                onRefresh={() => void docs.refresh(true)}
+              />
+            </div>
+
+            {/* CENTER PANE: Investigator Query & Answer */}
+            <div
+              className={`${
+                mobileTab === 'ask' ? 'flex w-full' : 'hidden'
+              } h-full min-w-0 md:flex md:flex-1`}
+            >
+              <div className="h-full w-full">
+                <QueryPane
+                  indexedCount={docs.indexedCount}
+                  turns={turns}
+                  asking={asking}
+                  selectedTurnId={selectedTurnId}
+                  selectedCitationNumber={selectedCitationNumber}
+                  onAsk={(q) => void handleAsk(q)}
+                  onSelectTurn={handleSelectTurn}
+                  onSelectCitation={handleSelectCitation}
+                />
+              </div>
+            </div>
+
+            {/* RIGHT PANE: Verbatim Evidence Excerpt Inspector */}
+            <div
+              className={`${
+                mobileTab === 'excerpts' ? 'block w-full' : 'hidden'
+              } h-full md:block md:w-[36%] xl:w-[31%] xl:min-w-[320px] xl:max-w-[440px]`}
+            >
+              <ExcerptInspector
+                selectedTurn={selectedTurn}
+                selectedCitationNumber={selectedCitationNumber}
+                onSelectCitation={(num) => setSelectedCitationNumber(num)}
+              />
+            </div>
+          </main>
+        </>
+      )}
     </div>
   );
 }

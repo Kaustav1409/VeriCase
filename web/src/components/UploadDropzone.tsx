@@ -74,10 +74,10 @@ export function UploadDropzone({ caseId, onUploaded }: UploadDropzoneProps) {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        className={`rounded-lg border-2 border-dashed p-3.5 text-center transition-colors ${
+        className={`rounded-lg border border-dashed p-3.5 text-center transition-colors ${
           dragging
-            ? 'border-teal-400 bg-teal-500/10'
-            : 'border-slate-700 bg-navy-900/70 hover:border-slate-600'
+            ? 'border-crimson-500 bg-crimson-950/40'
+            : 'border-ash-600 bg-obsidian-950/80 hover:border-clue-400/50'
         }`}
       >
         <input
@@ -89,19 +89,19 @@ export function UploadDropzone({ caseId, onUploaded }: UploadDropzoneProps) {
           className="hidden"
           aria-label="Upload case evidence files"
         />
-        <Upload className="mx-auto h-5 w-5 text-teal-400" aria-hidden="true" />
-        <p className="mt-1.5 text-xs font-medium text-slate-200">
+        <Upload className="mx-auto h-4 w-4 text-clue-400" aria-hidden="true" />
+        <p className="mt-1.5 text-xs font-medium text-ink">
           {uploading ? 'Uploading files...' : 'Drop case files here or'}
         </p>
         <button
           type="button"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
-          className="mt-1.5 inline-flex items-center rounded-md bg-teal-500/15 border border-teal-500/40 px-2.5 py-1 text-xs font-semibold text-teal-300 hover:bg-teal-500/25 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-teal-400"
+          className="mt-1.5 inline-flex items-center rounded-md border border-crimson-600/50 bg-crimson-950/60 px-2.5 py-1 text-xs font-semibold text-ivory transition-colors hover:bg-crimson-600 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-crimson-400"
         >
           Browse Files
         </button>
-        <p className="mt-1.5 text-[11px] text-slate-400">
+        <p className="mt-1.5 font-mono text-[10px] text-muted">
           .pdf, .txt, .log, .md · Max 10 MB/file · Fictional data only
         </p>
       </div>
@@ -109,9 +109,9 @@ export function UploadDropzone({ caseId, onUploaded }: UploadDropzoneProps) {
       {notices.length > 0 && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200 space-y-1"
+          className="space-y-1 rounded-lg border border-crimson-600/50 bg-crimson-950/60 p-2.5 text-xs text-ivory"
         >
-          <div className="flex items-center justify-between font-semibold text-rose-300">
+          <div className="flex items-center justify-between font-semibold text-crimson-400">
             <span className="inline-flex items-center gap-1">
               <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
               Upload notice
@@ -120,15 +120,15 @@ export function UploadDropzone({ caseId, onUploaded }: UploadDropzoneProps) {
               type="button"
               onClick={() => setNotices([])}
               aria-label="Dismiss upload notice"
-              className="rounded p-0.5 hover:bg-rose-500/20"
+              className="rounded p-0.5 hover:bg-crimson-600/20"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <ul className="space-y-0.5 text-[11px]">
+          <ul className="space-y-0.5 text-[11px] text-ink/90">
             {notices.map((n, idx) => (
               <li key={`${n.filename}-${idx}`}>
-                <strong className="text-rose-100">{n.filename}:</strong> {n.message}
+                <strong className="font-mono text-ivory">{n.filename}:</strong> {n.message}
               </li>
             ))}
           </ul>
