@@ -11,6 +11,7 @@ import {
   buildUserPrompt,
   GeminiLlmProvider,
   RESPONSE_SCHEMA,
+  SYSTEM_INSTRUCTION,
 } from '../src/llm-adapter/gemini.js';
 import type { LlmProvider } from '../src/llm-adapter/types.js';
 import type { HybridRetrievalService } from '../src/retrieval/service.js';
@@ -367,5 +368,157 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
     } finally {
       errSpy.mockRestore();
     }
+  });
+});
+
+describe('Step 8 C Follow-Up — Rule 5 Abstention Classification (Offline)', () => {
+  it('SYSTEM_INSTRUCTION explicitly instructs ABSTAINED with empty citations for absent or unrecorded facts', () => {
+    expect(SYSTEM_INSTRUCTION).toContain('absent, unrecorded, or not established');
+    expect(SYSTEM_INSTRUCTION).toContain('status="ABSTAINED"');
+    expect(SYSTEM_INSTRUCTION).toContain('cited_numbers=[]');
+    expect(SYSTEM_INSTRUCTION).toContain('Do NOT use status="ANSWERED"');
+  });
+
+  it('validates ABSTAINED (unrecorded license plate & missing fact), ANSWERED, and CONFLICTING responses through AnsweringService', async () => {
+    const caseId = 'case-rule5-test';
+    const docWitness = 'doc-witness';
+    const docBadge = 'doc-badge';
+
+    const docRepo = {
+      listByCase: vi.fn(async () => [
+        { document_id: docWitness, status: 'INDEXED' },
+        { document_id: docBadge, status: 'INDEXED' },
+      ]),
+    } as unknown as DocumentRepository;
+
+    const retrieval = {
+      retrieve: vi.fn(async () => ({
+        segments: [
+          {
+            segment_id: 'seg-witness',
+            case_id: caseId,
+            document_id: docWitness,
+            filename: 'witness_statement_elena.md',
+            chunk_index: 0,
+            content:
+              'I recall seeing Marcus Vance leave around 21:30. I did not observe any vehicle in the parking lot and did not record any license plate.',
+            page_number: null,
+            line_start: 10,
+            line_end: 12,
+            char_start: 0,
+            char_end: 135,
+            vectorSimilarity: 0.85,
+            vectorRank: 1,
+            ftsRank: 1,
+            rrfScore: 0.032,
+          },
+          {
+            segment_id: 'seg-badge',
+            case_id: caseId,
+            document_id: docBadge,
+            filename: 'badge_access.log',
+            chunk_index: 0,
+            content:
+              '2026-10-14 21:12:04 ENTRY Badge #4418 East Lab Door (Marcus Vance)\n2026-10-14 22:14:09 EXIT  Badge #4418 East Lab Door (Marcus Vance)',
+            page_number: null,
+            line_start: 4,
+            line_end: 6,
+            char_start: 0,
+            char_end: 133,
+            vectorSimilarity: 0.84,
+            vectorRank: 2,
+            ftsRank: 2,
+            rrfScore: 0.031,
+          },
+        ],
+        bestVectorSimilarity: 0.85,
+        ftsMatchCount: 2,
+        candidateCount: 2,
+      })),
+    } as unknown as HybridRetrievalService;
+
+    const generateSpy = vi
+      .fn()
+      // 1. Explicitly unrecorded license plate -> ABSTAINED
+      .mockResolvedValueOnce({
+        status: 'ABSTAINED',
+        answer_text: 'No license plate number was recorded in the uploaded case documents.',
+        cited_numbers: [],
+        uncertainty_notes: 'The witness statement notes no vehicle or license plate was observed.',
+        supporting_sentences: [],
+      })
+      // 2. Missing requested fact -> ABSTAINED
+      .mockResolvedValueOnce({
+        status: 'ABSTAINED',
+        answer_text: 'The uploaded case documents do not contain information about the 2022 FIFA World Cup.',
+        cited_numbers: [],
+        uncertainty_notes: 'Outside case evidence.',
+        supporting_sentences: [],
+      })
+      // 3. Supported factual question -> ANSWERED
+      .mockResolvedValueOnce({
+        status: 'ANSWERED',
+        answer_text: 'Badge #4418 entered East Lab at 21:12:04 [2].',
+        cited_numbers: [2],
+        uncertainty_notes: null,
+        supporting_sentences: [
+          {
+            citation_number: 2,
+            sentence: '2026-10-14 21:12:04 ENTRY Badge #4418 East Lab Door (Marcus Vance)',
+          },
+        ],
+      })
+      // 4. Conflicting evidence -> CONFLICTING
+      .mockResolvedValueOnce({
+        status: 'CONFLICTING',
+        answer_text:
+          'Sources conflict: witness notes state Marcus Vance left around 21:30 [1], while the badge log records an exit at 22:14:09 [2].',
+        cited_numbers: [1, 2],
+        uncertainty_notes: 'Timeline discrepancy between witness recollection and door controller log.',
+        supporting_sentences: [
+          {
+            citation_number: 1,
+            sentence: 'I recall seeing Marcus Vance leave around 21:30.',
+          },
+          {
+            citation_number: 2,
+            sentence: '2026-10-14 22:14:09 EXIT  Badge #4418 East Lab Door (Marcus Vance)',
+          },
+        ],
+      });
+
+    const llm: LlmProvider = {
+      modelId: 'gemini-3.5-flash-lite',
+      generateGroundedAnswer: generateSpy as unknown as LlmProvider['generateGroundedAnswer'],
+    };
+
+    const cfg = loadConfig({ NODE_ENV: 'test', EMBEDDING_DIM: '64' });
+    const service = new AnsweringService(docRepo, retrieval, llm, cfg, 0);
+
+    // 1. Explicitly unrecorded license plate -> ABSTAINED
+    const rPlate = await service.ask(caseId, 'What was the license plate number in the parking lot?');
+    expect(rPlate.status).toBe('ABSTAINED');
+    expect(rPlate.citations).toEqual([]);
+    expect(rPlate.excerpts).toEqual([]);
+
+    // 2. Missing requested fact -> ABSTAINED
+    const rMissing = await service.ask(caseId, 'Which country won the 2022 FIFA World Cup?');
+    expect(rMissing.status).toBe('ABSTAINED');
+    expect(rMissing.citations).toEqual([]);
+
+    // 3. Supported factual question -> ANSWERED
+    const rSupported = await service.ask(caseId, 'At what time did Badge #4418 enter the East Lab?');
+    expect(rSupported.status).toBe('ANSWERED');
+    expect(rSupported.citations).toHaveLength(1);
+    expect(rSupported.citations[0].filename).toBe('badge_access.log');
+
+    // 4. Conflicting evidence -> CONFLICTING
+    const rConflict = await service.ask(caseId, 'When did Marcus Vance leave?');
+    expect(rConflict.status).toBe('CONFLICTING');
+    expect(rConflict.citations).toHaveLength(2);
+    expect(rConflict.citations.map((c) => c.filename)).toEqual([
+      'witness_statement_elena.md',
+      'badge_access.log',
+    ]);
   });
 });
