@@ -5,8 +5,8 @@
 | **Product Name** | VeriCase — AI-Powered Forensic Evidence Intelligence Platform |
 | **Event / Challenge** | DECODEP HACKDAY 2.0 — Official Problem **FOR06: ForensicQuery — Ask Questions Across Evidence** |
 | **Version** | **2.1 (Consolidated Single Source of Truth)** |
-| **Status** | Stabilized — Pending Owner Approval Before Step 2 |
-| **Last Updated** | 2026-12-19 |
+| **Status** | Steps 1–7.4 Implemented (Offline Verified; Live Gemini Verification Pending Key) |
+| **Last Updated** | 2026-12-20 |
 | **Related Specs** | [ARCHITECTURE.md](file:///d:/PROJECTS/VeriCase/docs/ARCHITECTURE.md) · [UI-FLOW.md](file:///d:/PROJECTS/VeriCase/docs/UI-FLOW.md) · [PRD-REVIEW-CHECKLIST.md](file:///d:/PROJECTS/VeriCase/docs/PRD-REVIEW-CHECKLIST.md) |
 | **Core Promise** | **Every answer is traceable to evidence. When evidence is insufficient, the system abstains instead of inventing facts.** |
 
@@ -118,27 +118,27 @@ All seven technical amendments are now formally part of the canonical PRD:
 
 ## 4. Functional Requirements & Current Implementation Status
 
-| ID | Requirement | Key Acceptance Criteria | Status (Commit `5ec3e90`) |
+| ID | Requirement | Key Acceptance Criteria | Status (Steps 1–7.4) |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | Case workspaces (`POST/GET/PATCH/DELETE`) | Title 3–120 chars; delete confirms & cascades all data. | **Partially Implemented** (`PATCH` pending) |
-| **FR-02** | Multi-file upload | Picker or drag-and-drop; duplicate names never overwrite; UUID disk names. | **Partially Implemented** (`.txt` only; inline) |
-| **FR-03** | File validation | `.pdf`, `.txt`, `.log`, `.md`; 10 MB/file, 20/batch, 50 MB/case; `file-type` binary check + UTF-8 check. | **Partially Implemented** (size + `.txt` ext only) |
-| **FR-04** | Live document status | `QUEUED`, `EXTRACTING`, `INDEXING`, `INDEXED`, `FAILED`; Retry & Remove; unfinished/failed never queried. | **Partially Implemented** (queue & Retry pending) |
-| **FR-05** | Text extraction | PDF page numbers (`pdfjs-dist`); text/log line ranges (`fs`); scanned/corrupt PDFs fail cleanly. | **Partially Implemented** (`.txt` only) |
-| **FR-06** | File-type chunking (`A4`) | Logs/chats 150–400t (line-safe); PDF/MD 400–800t (paragraph-safe); 10–20% overlap; full provenance. | **Partially Implemented** (line chunker done; PDF/MD pending) |
-| **FR-07** | Hybrid indexing | Atomic transaction writing `embedding` + `tsv` (`'simple'`); rollback on failure; stores `embedding_model_id`. | **Implemented (Unverified on real Postgres)** |
-| **FR-08** | Hybrid RRF retrieval (`A2`) | Hard `WHERE case_id = $1`, vector + `tsvector` merged via RRF, `top_k = 8–12`. | **Partially Implemented** (vector only; FTS+RRF pending) |
-| **FR-09** | Question input | 3–1,000 chars; disabled if 0 indexed docs (`ERR-10`); locked while in flight. | **Backend Implemented** (UI pending) |
-| **FR-10** | Grounded LLM generation | Closed-world prompt, temp `0.0–0.2`, `zod` JSON schema, prompt-injection delimiters, neutral tone. | **Implemented (Mock verified; live Gemini unverified)** |
-| **FR-11** | Citation Validation Gate (`A7`) | Server `[1..K]` map; 100% valid citations; >=1 citation if non-abstained; 1 silent retry -> `ERR-09`. | **Partially Implemented** (check done; 1-retry pending) |
-| **FR-12** | Verbatim Excerpt Inspector | Verbatim text, filename, page/line provenance; click `[n]` scrolls & highlights card. | **Backend Implemented** (UI pending) |
-| **FR-13** | Two-layer abstention (`A1`) | L1 (`sim < VECTOR_MIN_SIM` AND 0 FTS hits) + L2 LLM check; missing facts & trivia return `ABSTAINED`. | **Partially Implemented** (L2 mock done; L1 gate pending) |
-| **FR-14** | Partial & conflicting states | `PARTIAL` separates known vs. missing; `CONFLICTING` cites both sources neutrally. | **Schema Ready** (live tuning pending) |
-| **FR-15** | Strict case isolation | Every repo method requires `case_id`; SQL filters by `case_id`; cross-case IDs return `403`/`404`. | **Implemented (Offline test passed)** |
-| **FR-16** | Document list & delete | List with status; delete immediately purges segments & vectors. | **Implemented (Unverified on real Postgres)** |
-| **FR-20** | Standardized error handling | Actionable messages + Retry across `ERR-01`–`ERR-14`; zero stack traces or secrets in UI/logs. | **Partially Implemented** |
-| **FR-21** | Sentence-level highlighting (`A7`) | Backend verifies whitespace-normalized substring match; drops highlight if unverified. | **Planned** |
-| **FR-22** | Live `/eval` Scoreboard (`A5`, `A6`) | 1-click Case 042 run (`EVAL-01`–`12`), pass/fail table, summary metrics, saved runs. | **Planned** |
+| **FR-01** | Case workspaces (`POST/GET/PATCH/DELETE`) | Title 3–120 chars; delete confirms, cascades DB, cancels queued jobs & cleans disk (`ERR-12`). | **Implemented (Offline Verified)** |
+| **FR-02** | Multi-file upload | Picker or drag-and-drop; duplicate names never overwrite; UUID disk names. | **Implemented (Offline Verified)** |
+| **FR-03** | File validation | `.pdf`, `.txt`, `.log`, `.md`; 10 MB/file, 20/batch, 50 MB/case; `file-type` binary check + UTF-8 check. | **Implemented (Offline Verified)** |
+| **FR-04** | Live document status | `QUEUED`, `EXTRACTING`, `INDEXING`, `INDEXED`, `FAILED`; Retry & Remove; unfinished/failed never queried. | **Implemented (Offline Verified)** |
+| **FR-05** | Text extraction | PDF page numbers (`pdfjs-dist`); text/log line ranges (`fs`); scanned/corrupt PDFs fail cleanly. | **Implemented (Offline Verified)** |
+| **FR-06** | File-type chunking (`A4`) | Logs/chats 150–400t (line-safe); PDF/MD 400–800t (paragraph-safe); 10–20% overlap; full provenance. | **Implemented (Offline Verified)** |
+| **FR-07** | Hybrid indexing | Atomic transaction writing `embedding` + `tsv` (`'simple'`); rollback on failure; stores `embedding_model_id`. | **Implemented (Neon Mock Verified; Live Gemini Pending)** |
+| **FR-08** | Hybrid RRF retrieval (`A2`) | Hard `WHERE case_id = $1`, vector + `tsvector` merged via RRF, `top_k = 8–12`. | **Implemented (Offline + Neon Mock Verified)** |
+| **FR-09** | Question input | 3–1,000 chars; disabled if 0 indexed docs (`ERR-10`); locked while in flight. | **Implemented (Offline Verified)** |
+| **FR-10** | Grounded LLM generation | Closed-world prompt, temp `0.0–0.2`, `zod` JSON schema, `responseSchema`, prompt-injection delimiters, neutral tone. | **Implemented (Offline Verified; Live Gemini Pending)** |
+| **FR-11** | Citation Validation Gate (`A7`) | Server `[1..K]` map; 100% valid citations; >=1 citation if non-abstained; 1 silent retry -> `ERR-09`. | **Implemented (Offline Verified)** |
+| **FR-12** | Verbatim Excerpt Inspector | Verbatim text, filename, page/line provenance; click `[n]` scrolls & highlights card. | **Implemented (Offline Verified)** |
+| **FR-13** | Two-layer abstention (`A1`) | L1 (`sim < VECTOR_MIN_SIM` AND 0 FTS hits) + L2 LLM check; missing facts & trivia return `ABSTAINED`. | **Implemented (Offline Verified; Live Calibration Pending)** |
+| **FR-14** | Partial & conflicting states | `PARTIAL` separates known vs. missing; `CONFLICTING` cites both sources neutrally. | **Implemented (Offline Verified; Live Gemini Pending)** |
+| **FR-15** | Strict case isolation | Every repo method requires `case_id`; SQL filters by `case_id`; cross-case IDs return `404 ERR-14`. | **Implemented (`TS-12` Offline Verified)** |
+| **FR-16** | Document list & delete | List with status; delete immediately purges segments, vectors & disk file (`ERR-12`). | **Implemented (Offline Verified)** |
+| **FR-20** | Standardized error handling | Actionable messages + Retry across `ERR-01`–`ERR-14`; zero stack traces or secrets in UI/logs. | **Implemented (`TS-13` Offline Verified)** |
+| **FR-21** | Sentence-level highlighting (`A7`) | Backend verifies whitespace-normalized substring match; drops highlight if unverified. | **Implemented (Offline Verified)** |
+| **FR-22** | Live `/eval` Scoreboard (`A5`, `A6`) | 1-click Case 042 (`POST /cases/load-sample`), `POST /eval/run`, `GET /eval/runs`, `GET /eval/runs/:runId`, `/eval` UI. | **Implemented (Offline Verified; Live Neon/Gemini Pending)** |
 
 ---
 

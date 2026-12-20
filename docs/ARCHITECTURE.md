@@ -4,8 +4,8 @@
 | :--- | :--- |
 | **Product** | VeriCase (DECODEP HACKDAY 2.0 — FOR06) |
 | **Aligned With** | [PRD.md](file:///d:/PROJECTS/VeriCase/docs/PRD.md) (v2.1) · [UI-FLOW.md](file:///d:/PROJECTS/VeriCase/docs/UI-FLOW.md) |
-| **Baseline Commit** | `5ec3e90` (Step 1 Vertical Slice) |
-| **Last Updated** | 2026-12-19 |
+| **Baseline** | Steps 1–7.4 Implemented (Offline Verified; Live Gemini Verification Pending) |
+| **Last Updated** | 2026-12-20 |
 
 > **How to read status labels in this document**:
 > - **Implemented (Offline Verified)**: Code exists on disk and passes offline Vitest tests with mock AI + in-memory DB.
@@ -79,17 +79,17 @@ flowchart TB
 
 | Module (`server/src/*`) | Status | Responsibility |
 | :--- | :--- | :--- |
-| **`config.ts`** | Implemented | Loads `.env` and validates all settings (`EMBEDDING_DIM <= 2000`, model names, chunk sizes, `VECTOR_MIN_SIM`, timeouts) via `zod`. |
-| **`db/`** (`pool.ts`, `schema.sql`, `migrate.ts`) | Implemented (Unverified Live) | Manages `pg.Pool`, transactions (`withTransaction`), vector string formatting (`toPgVector`), and SQL schema migration. |
-| **`cases/`** | Partial (`PATCH` planned) | CRUD for isolated case workspaces (`case_id`, `title`, `description`) with document/indexed counts. |
-| **`documents/`** | Partial | File upload (`multer`), filename sanitization, UUID disk storage, status tracking, list & delete. *(Planned: `file-type` binary check, 50 MB case cap, in-process queue, `POST /:docId/retry`, `GET /segments/:segId`.)* |
-| **`ingestion/`** | Partial | Splits documents into provenance-preserving chunks, embeds them, and commits segments + `INDEXED` status atomically. *(Planned: `pdfjs-dist` page extractor & paragraph chunker for PDF/MD.)* |
-| **`retrieval/`** | Partial (Vector Only) | Queries `segments` joined with `INDEXED` `documents` using `WHERE s.case_id = $1`. *(Planned: Postgres `tsvector` full-text search + Reciprocal Rank Fusion + token-budget trimming.)* |
-| **`answering/`** | Partial | Orchestrates empty-case guard (`ERR-10`), query embedding, retrieval, server-side `[1..K]` mapping, LLM call, and response assembly. *(Planned: Layer-1 abstention gate `A1`, integration with `citation-gate`.)* |
-| **`citation-gate/`** | **Planned** | Dedicated deterministic validator: verifies every cited `[n]` belongs to active retrieved map & `case_id`, enforces >= 1 citation on non-abstained replies, triggers 1 silent retry -> `ERR-09`, and verifies `FR-21` sentence substrings. |
-| **`eval/`** | **Planned** | Executes `EVAL-01`–`EVAL-12` sequentially against Case 042 with `EVAL_PACING_MS`, applies Amendment A5 pass/fail rules, computes Recall@K & abstention metrics, and persists `eval_runs`/`eval_results`. |
-| **`embedding-adapter/`** | Implemented (Live Unverified) | `EmbeddingProvider` interface + `GeminiEmbeddingProvider` (`gemini-embedding-001`, `outputDimensionality`) + `MockEmbeddingProvider`. |
-| **`llm-adapter/`** | Implemented (Live Unverified) | `LlmProvider` interface + `GeminiLlmProvider` (`gemini-2.5-flash`, JSON schema, `<evidence_document>` prompt) + `MockLlmProvider`. |
+| **`config.ts`** | Implemented (Offline Verified) | Loads `.env` and validates all settings (`EMBEDDING_DIM <= 2000`, `CORS_ORIGIN`, model names, chunk sizes, `VECTOR_MIN_SIM`, timeouts) via `zod`. |
+| **`db/`** (`pool.ts`, `schema.sql`, `migrate.ts`) | Implemented (Neon Migrated) | Manages `pg.Pool`, transactions (`withTransaction`), vector string formatting (`toPgVector`), and SQL schema migration. |
+| **`cases/`** (`routes.ts`, `repository.ts`, `sample-loader.ts`) | Implemented (Offline Verified) | CRUD (`POST/GET/PATCH/DELETE /cases`) with safe disk cleanup + queue cancel (`ERR-12`), plus idempotent `POST /cases/load-sample` with cross-instance advisory locks & SHA-256 verification. |
+| **`documents/`** | Implemented (Offline Verified) | Multi-file upload (`multer`), `file-type` + UTF-8 validation, 50 MB/case transactional quota, UUID disk storage, status tracking, `POST /:docId/retry`, and safe delete (`ERR-12`). |
+| **`ingestion/`** | Implemented (Offline Verified) | `pdfjs-dist` page extractor, log/text/md extractors, file-type chunking, atomic indexing, in-process FIFO queue with startup recovery, and traversal-safe disk cleanup (`storage.ts`). |
+| **`retrieval/`** | Implemented (Offline + Neon Mock Verified) | Hybrid `pgvector` HNSW cosine + Postgres `tsvector('simple')` GIN + Reciprocal Rank Fusion (`k=60`) + token-budget trimming, hard-filtered by `WHERE s.case_id = $1`. |
+| **`answering/`** | Implemented (Offline Verified) | Empty-case guard (`ERR-10`), Layer-1 abstention (`A1`), `[1..K]` mapping, `askWithDiagnostics` for `/eval` Recall@K, and Citation Gate integration. |
+| **`citation-gate/`** | Implemented (Offline Verified) | Deterministic validator: verifies every `[n]` belongs to active retrieved map & `case_id`, enforces >= 1 citation on non-abstained replies, triggers 1 silent retry -> `ERR-09`, and verifies `FR-21` sentence highlights. |
+| **`eval/`** | Implemented (Offline Verified; Live Neon/Gemini Pending) | Executes `EVAL-01`–`EVAL-12` sequentially (`POST /eval/run`) with cross-instance `pg_try_advisory_lock`, `EVAL_PACING_MS`, 4-part pass rule, Recall@K from retrieved candidates, and `GET /eval/runs` / `GET /eval/runs/:runId` persistence. |
+| **`embedding-adapter/`** | Implemented (Live Gemini Pending) | `EmbeddingProvider` interface + `GeminiEmbeddingProvider` (`gemini-embedding-001`, 768d) + `MockEmbeddingProvider`. |
+| **`llm-adapter/`** | Implemented (Live Gemini Pending) | `LlmProvider` interface + `GeminiLlmProvider` (`gemini-2.5-flash`, `responseSchema: Schema`, `<evidence_document>` prompt) + `MockLlmProvider`. |
 
 ---
 

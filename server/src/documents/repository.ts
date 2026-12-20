@@ -195,6 +195,15 @@ export class DocumentRepository {
     };
   }
 
+  async listStoredNamesByCase(caseId: string): Promise<string[]> {
+    const res = await this.db.query<{ stored_name: string }>(
+      `SELECT stored_name FROM documents
+       WHERE case_id = $1`,
+      [caseId],
+    );
+    return res.rows.map((r) => r.stored_name);
+  }
+
   async delete(caseId: string, documentId: string): Promise<boolean> {
     const res = await this.db.query(
       `DELETE FROM documents WHERE case_id = $1 AND document_id = $2`,

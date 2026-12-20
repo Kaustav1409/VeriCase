@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { CaseRepository } from '../cases/repository.js';
 import type { AppConfig } from '../config.js';
 import type { IngestionQueue } from '../ingestion/queue.js';
+import { safeUnlinkStoredFile } from '../ingestion/storage.js';
 import { sanitizeFilename, validateUploadedFile } from '../ingestion/validator.js';
 import type { DocumentRepository } from './repository.js';
 
@@ -274,9 +275,27 @@ export function createDocumentsRouter(deps: {
         return;
       }
 
-      // Clean up stored UUID file on disk (ignore ENOENT if already removed)
-      const filePath = path.join(deps.cfg.uploadsDir, deleted.stored_name);
-      await fs.rm(filePath, { force: true }).catch(() => undefined);
+      // Clean up stored UUID file on disk safely; report real unlink failures explicitly (ERR-12)
+      const unlinkRes = await safeUnlinkStoredFile(deps.cfg.uploadsDir, deleted.stored_name);
+      if (!unlinkRes.ok) {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            error_id: 'ERR-12',
+            case_id: caseId,
+            document_id: docId,
+            reason: unlinkRes.reason,
+          }),
+        );
+        res.status(500).json({
+          error_id: 'ERR-12',
+          message:
+            'Document was removed from search, but its stored file could not be deleted from disk.',
+          document_id: docId,
+          database_deleted: true,
+        });
+        return;
+      }
 
       res.json({ deleted: true, document_id: docId });
     } catch (err) {

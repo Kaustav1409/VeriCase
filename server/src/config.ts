@@ -13,6 +13,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const ConfigSchema = z.object({
   port: z.coerce.number().int().positive().default(4000),
   nodeEnv: z.enum(['development', 'test', 'production']).default('development'),
+  corsOrigin: z.string().optional(),
   databaseUrl: z
     .string()
     .min(1)
@@ -53,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return ConfigSchema.parse({
     port: env.PORT,
     nodeEnv: env.NODE_ENV,
+    corsOrigin: env.CORS_ORIGIN,
     databaseUrl: env.DATABASE_URL,
     embeddingProvider: env.EMBEDDING_PROVIDER,
     llmProvider: env.LLM_PROVIDER,

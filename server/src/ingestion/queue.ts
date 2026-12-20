@@ -36,6 +36,22 @@ export class IngestionQueue {
     return this.queuedIds.has(documentId) || this.inFlightIds.has(documentId);
   }
 
+  /**
+   * Removes any pending (not yet in-flight) jobs belonging to `caseId`.
+   * Returns the number of queued jobs cancelled.
+   */
+  cancelCase(caseId: string): number {
+    let cancelled = 0;
+    for (let i = this.pending.length - 1; i >= 0; i -= 1) {
+      if (this.pending[i].caseId === caseId) {
+        const [removed] = this.pending.splice(i, 1);
+        this.queuedIds.delete(removed.documentId);
+        cancelled += 1;
+      }
+    }
+    return cancelled;
+  }
+
   getStats(): { pending: number; inFlight: number } {
     return { pending: this.pending.length, inFlight: this.inFlightIds.size };
   }

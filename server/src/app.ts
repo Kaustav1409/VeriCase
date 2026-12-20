@@ -27,9 +27,38 @@ export interface AppDeps {
   ingestionBackoffBaseMs?: number;
 }
 
+function parseAllowedOrigins(cfg: AppConfig): Set<string> {
+  const raw = cfg.corsOrigin?.trim();
+  if (raw) {
+    return new Set(
+      raw
+        .split(',')
+        .map((o) => o.trim())
+        .filter((o) => o.length > 0 && o !== '*'),
+    );
+  }
+  if (cfg.nodeEnv === 'production') {
+    return new Set();
+  }
+  return new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+}
+
 export function createApp(deps: AppDeps): Express {
   const app = express();
-  app.use(cors());
+  const allowedOrigins = parseAllowedOrigins(deps.cfg);
+
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // Allow requests with no Origin header (same-origin, curl, Supertest, server-to-server)
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        callback(null, allowedOrigins.has(origin));
+      },
+    }),
+  );
   app.use(express.json({ limit: '1mb' }));
 
   const caseRepo = new CaseRepository(deps.pool);
@@ -77,7 +106,15 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
-  app.use('/cases', createCasesRouter(caseRepo, sampleLoader));
+  app.use(
+    '/cases',
+    createCasesRouter(caseRepo, sampleLoader, {
+      pool: deps.pool,
+      docRepo,
+      queue,
+      uploadsDir: deps.cfg.uploadsDir,
+    }),
+  );
   app.use(
     '/cases/:id/documents',
     createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg }),

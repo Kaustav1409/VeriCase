@@ -5,8 +5,8 @@
 | **Canonical PRD** | [PRD.md](file:///d:/PROJECTS/VeriCase/docs/PRD.md) (**v2.1**) |
 | **Companion Specs** | [ARCHITECTURE.md](file:///d:/PROJECTS/VeriCase/docs/ARCHITECTURE.md) · [UI-FLOW.md](file:///d:/PROJECTS/VeriCase/docs/UI-FLOW.md) |
 | **Product / Challenge** | VeriCase — DECODEP HACKDAY 2.0 (**FOR06: ForensicQuery**) |
-| **Review Date** | 2026-12-19 |
-| **Status** | Stabilized — Pending Owner Approval Before Step 2 |
+| **Review Date** | 2026-12-20 |
+| **Status** | Steps 1–7.4 Implemented (Offline Verified; Live Gemini Verification Pending Key) |
 
 ---
 

@@ -1,5 +1,9 @@
 import { Router } from 'express';
+import type { Pool } from 'pg';
 import { z } from 'zod';
+import type { DocumentRepository } from '../documents/repository.js';
+import type { IngestionQueue } from '../ingestion/queue.js';
+import { safeUnlinkStoredFile } from '../ingestion/storage.js';
 import type { CaseRepository } from './repository.js';
 import type { SampleCaseLoader } from './sample-loader.js';
 
@@ -8,11 +12,29 @@ const CreateCaseSchema = z.object({
   description: z.string().trim().max(500).optional().default(''),
 });
 
+const UpdateCaseSchema = z
+  .object({
+    title: z.string().trim().min(3, 'Title must be 3 to 120 characters').max(120).optional(),
+    description: z.string().trim().max(500, 'Description must be at most 500 characters').optional(),
+  })
+  .strict()
+  .refine((data) => data.title !== undefined || data.description !== undefined, {
+    message: 'At least one of title or description must be provided.',
+  });
+
 const UuidSchema = z.string().uuid();
+
+export interface CasesRouterCleanupDeps {
+  pool: Pool;
+  docRepo: DocumentRepository;
+  queue: IngestionQueue;
+  uploadsDir: string;
+}
 
 export function createCasesRouter(
   caseRepo: CaseRepository,
   sampleLoader?: SampleCaseLoader,
+  cleanupDeps?: CasesRouterCleanupDeps,
 ): Router {
   const router = Router();
 
@@ -78,18 +100,93 @@ export function createCasesRouter(
     }
   });
 
-  router.delete('/:id', async (req, res, next) => {
+  router.patch('/:id', async (req, res, next) => {
     try {
-      if (!UuidSchema.safeParse(req.params.id).success) {
+      const caseId = req.params.id;
+      if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      const deleted = await caseRepo.delete(req.params.id);
+      const parsed = UpdateCaseSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({
+          error_id: 'ERR-VALIDATION',
+          message: parsed.error.issues[0]?.message ?? 'Invalid case update input.',
+        });
+        return;
+      }
+      const updated = await caseRepo.update(caseId, parsed.data);
+      if (!updated) {
+        res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      const caseId = req.params.id;
+      if (!UuidSchema.safeParse(caseId).success) {
+        res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
+        return;
+      }
+
+      // Cancel pending (not yet in-flight) queued jobs for this case
+      if (cleanupDeps) {
+        cleanupDeps.queue.cancelCase(caseId);
+      }
+
+      // Atomically read stored_names and delete the case under pg_advisory_xact_lock(hashtext(caseId))
+      let deleted: boolean;
+      let storedNames: string[] = [];
+      if (cleanupDeps) {
+        const resDel = await caseRepo.deleteWithStoredNames(cleanupDeps.pool, caseId);
+        deleted = resDel.deleted;
+        storedNames = resDel.storedNames;
+      } else {
+        deleted = await caseRepo.delete(caseId);
+      }
+
       if (!deleted) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      res.json({ deleted: true, case_id: req.params.id });
+
+      // Safely unlink stored files belonging to this case; surface any real unlink failure as ERR-12
+      let failedCleanupCount = 0;
+      if (cleanupDeps && storedNames.length > 0) {
+        for (const storedName of storedNames) {
+          const unlinkRes = await safeUnlinkStoredFile(cleanupDeps.uploadsDir, storedName);
+          if (!unlinkRes.ok) {
+            failedCleanupCount += 1;
+          }
+        }
+      }
+
+      if (failedCleanupCount > 0) {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            error_id: 'ERR-12',
+            case_id: caseId,
+            failed_cleanup_count: failedCleanupCount,
+          }),
+        );
+        res.status(500).json({
+          error_id: 'ERR-12',
+          message:
+            'Case was removed from search, but one or more stored files could not be deleted from disk.',
+          case_id: caseId,
+          database_deleted: true,
+          failed_cleanup_count: failedCleanupCount,
+        });
+        return;
+      }
+
+      res.json({ deleted: true, case_id: caseId });
     } catch (err) {
       next(err);
     }

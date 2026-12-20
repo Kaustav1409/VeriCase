@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import {
   LlmAnswerSchema,
   type GroundedAnswerRequest,
@@ -25,7 +25,7 @@ const SYSTEM_INSTRUCTION = [
   '7. For each cited number, include one exact supporting sentence copied verbatim from that evidence block in supporting_sentences.',
 ].join('\n');
 
-const RESPONSE_SCHEMA = {
+export const RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
     status: {
@@ -98,7 +98,7 @@ export class GeminiLlmProvider implements LlmProvider {
           systemInstruction: SYSTEM_INSTRUCTION,
           temperature: this.temperature,
           responseMimeType: 'application/json',
-          responseJsonSchema: RESPONSE_SCHEMA,
+          responseSchema: RESPONSE_SCHEMA,
           abortSignal: controller.signal,
         },
       });
