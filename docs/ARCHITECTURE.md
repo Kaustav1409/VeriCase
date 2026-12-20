@@ -42,7 +42,7 @@ flowchart TB
     subgraph Infra ["Storage & External APIs"]
         PG[("PostgreSQL + pgvector\n(Docker or Hosted — Unverified Live)")]
         DISK[("Local /uploads\nUUID-named files")]
-        GEM["Google Gemini API\ngemini-embedding-001\ngemini-2.5-flash"]
+        GEM["Google Gemini API\ngemini-embedding-001\ngemini-3.5-flash-lite"]
     end
 
     DASH & WB & EVALUI -. "REST JSON (Planned)" .-> APP
@@ -67,7 +67,7 @@ flowchart TB
 | **SQL Driver** | `pg` (raw parameterized SQL) | Implemented | Full control over `pgvector` operators (`<=>`) and `tsvector` without ORM friction. |
 | **File Parsing** | `pdfjs-dist` (Planned) + Node `fs` (Implemented) | Partial | Page-by-page PDF text extraction and line-by-line log/text extraction for accurate citations. |
 | **Upload & Schemas** | `multer` (Implemented) + `file-type` (Planned) + `zod` (Implemented) | Partial | Enforces file limits, catches disguised binary files, and validates API + LLM JSON payloads. |
-| **AI Providers** | `@google/genai` (`gemini-embedding-001`, `gemini-2.5-flash`) + Offline Mocks | Implemented (Live Unverified) | Official SDK behind clean swappable adapters (`EmbeddingProvider`, `LlmProvider`). |
+| **AI Providers** | `@google/genai` (`gemini-embedding-001`, `gemini-3.5-flash-lite`) + Offline Mocks | Implemented (Live Adapters Verified) | Official SDK behind clean swappable adapters (`EmbeddingProvider`, `LlmProvider`). |
 | **Background Jobs** | In-process queue + 2s frontend polling | Planned | Simple hackathon-grade async processing without Redis or WebSockets. |
 | **Testing** | Vitest + Supertest | Implemented | Fast deterministic offline unit/API tests + future real-Postgres integration tests. |
 
@@ -89,7 +89,7 @@ flowchart TB
 | **`citation-gate/`** | Implemented (Offline Verified) | Deterministic validator: verifies every `[n]` belongs to active retrieved map & `case_id`, enforces >= 1 citation on non-abstained replies, triggers 1 silent retry -> `ERR-09`, and verifies `FR-21` sentence highlights. |
 | **`eval/`** | Implemented (Offline Verified; Live Neon/Gemini Pending) | Executes `EVAL-01`–`EVAL-12` sequentially (`POST /eval/run`) with cross-instance `pg_try_advisory_lock`, `EVAL_PACING_MS`, 4-part pass rule, Recall@K from retrieved candidates, and `GET /eval/runs` / `GET /eval/runs/:runId` persistence. |
 | **`embedding-adapter/`** | Implemented (Live Gemini Pending) | `EmbeddingProvider` interface + `GeminiEmbeddingProvider` (`gemini-embedding-001`, 768d) + `MockEmbeddingProvider`. |
-| **`llm-adapter/`** | Implemented (Live Gemini Pending) | `LlmProvider` interface + `GeminiLlmProvider` (`gemini-2.5-flash`, `responseSchema: Schema`, `<evidence_document>` prompt) + `MockLlmProvider`. |
+| **`llm-adapter/`** | Implemented (Live Adapter Verified) | `LlmProvider` interface + `GeminiLlmProvider` (`gemini-3.5-flash-lite`, `responseSchema: Schema`, `<evidence_document>` prompt) + `MockLlmProvider`. |
 
 ---
 

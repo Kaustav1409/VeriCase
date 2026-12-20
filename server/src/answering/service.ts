@@ -48,6 +48,100 @@ export interface AskWithDiagnosticsResult {
   diagnostics: AskDiagnostics;
 }
 
+export type LlmErrorCause =
+  | 'rate_limit_429'
+  | 'upstream_5xx'
+  | 'timeout'
+  | 'empty_response'
+  | 'network_error'
+  | 'provider_4xx'
+  | 'unknown_provider_error';
+
+export interface ClassifiedLlmError {
+  cause: LlmErrorCause;
+  upstreamStatus: number | null;
+  retryable: boolean;
+}
+
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function extractUpstreamStatus(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const rec = err as { status?: unknown; statusCode?: unknown; message?: unknown };
+  for (const candidate of [rec.status, rec.statusCode]) {
+    if (
+      typeof candidate === 'number' &&
+      Number.isInteger(candidate) &&
+      candidate >= 100 &&
+      candidate <= 599
+    ) {
+      return candidate;
+    }
+  }
+  if (typeof rec.message === 'string') {
+    const match = rec.message.match(/"code"\s*:\s*(\d{3})\b/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isInteger(parsed) && parsed >= 100 && parsed <= 599) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Classifies LLM provider errors into safe, non-secret diagnostic categories.
+ * Only transient HTTP 429 and 503 are eligible for a single bounded retry.
+ */
+export function classifyLlmProviderError(err: unknown): ClassifiedLlmError {
+  const errObj = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown; message?: unknown }) : null;
+
+  if (errObj?.name === 'AbortError') {
+    return { cause: 'timeout', upstreamStatus: null, retryable: false };
+  }
+
+  const status = extractUpstreamStatus(err);
+  if (status === 429) {
+    return { cause: 'rate_limit_429', upstreamStatus: 429, retryable: true };
+  }
+  if (status === 503) {
+    return { cause: 'upstream_5xx', upstreamStatus: 503, retryable: true };
+  }
+  if (status !== null && status >= 500 && status <= 599) {
+    return { cause: 'upstream_5xx', upstreamStatus: status, retryable: false };
+  }
+  if (status !== null && status >= 400 && status <= 499) {
+    return { cause: 'provider_4xx', upstreamStatus: status, retryable: false };
+  }
+
+  if (err instanceof Error && err.message === 'Empty response from LLM provider') {
+    return { cause: 'empty_response', upstreamStatus: null, retryable: false };
+  }
+
+  if (
+    err instanceof TypeError ||
+    (typeof errObj?.code === 'string' && NETWORK_ERROR_CODES.has(errObj.code))
+  ) {
+    return { cause: 'network_error', upstreamStatus: null, retryable: false };
+  }
+
+  return { cause: 'unknown_provider_error', upstreamStatus: null, retryable: false };
+}
+
+function sleep(ms: number): Promise<void> {
+  return ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export const DEFAULT_LLM_TRANSIENT_RETRY_DELAY_MS = 1500;
+
 function makeAppError(message: string, statusCode: number, errorId: string): Error {
   const err = new Error(message) as Error & { statusCode: number; errorId: string };
   err.statusCode = statusCode;
@@ -75,25 +169,56 @@ export class AnsweringService {
     private readonly hybridRetrieval: HybridRetrievalService,
     private readonly llm: LlmProvider,
     private readonly cfg: AppConfig,
+    private readonly transientRetryDelayMs: number = DEFAULT_LLM_TRANSIENT_RETRY_DELAY_MS,
   ) {}
 
   private async invokeLlm(req: GroundedAnswerRequest): Promise<LlmAnswerOutput> {
-    try {
-      return await this.llm.generateGroundedAnswer(req);
-    } catch (err) {
-      if (err instanceof ZodError || err instanceof SyntaxError) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const attemptStart = Date.now();
+      try {
+        return await this.llm.generateGroundedAnswer(req);
+      } catch (err) {
+        if (err instanceof ZodError || err instanceof SyntaxError) {
+          throw makeAppError(
+            'The AI returned an improperly formatted response and was blocked for safety. Please retry.',
+            502,
+            'ERR-08',
+          );
+        }
+
+        const classified = classifyLlmProviderError(err);
+        const elapsedMs = Math.max(0, Date.now() - attemptStart);
+
+        // Log strictly sanitized diagnostics only (Rule 7: never log secrets, raw errors, or evidence)
+        console.error(
+          JSON.stringify({
+            level: 'warn',
+            error_id: 'ERR-07',
+            cause: classified.cause,
+            upstream_status: classified.upstreamStatus,
+            retry_attempt: attempt,
+            elapsed_ms: elapsedMs,
+          }),
+        );
+
+        if (classified.retryable && attempt === 1) {
+          await sleep(this.transientRetryDelayMs);
+          continue;
+        }
+
         throw makeAppError(
-          'The AI returned an improperly formatted response and was blocked for safety. Please retry.',
-          502,
-          'ERR-08',
+          'AI response service is temporarily unavailable. Please try again shortly.',
+          503,
+          'ERR-07',
         );
       }
-      throw makeAppError(
-        'AI response service is temporarily unavailable. Please try again shortly.',
-        503,
-        'ERR-07',
-      );
     }
+
+    throw makeAppError(
+      'AI response service is temporarily unavailable. Please try again shortly.',
+      503,
+      'ERR-07',
+    );
   }
 
   async ask(caseId: string, question: string): Promise<AskResponse> {

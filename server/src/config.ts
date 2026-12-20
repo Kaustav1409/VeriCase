@@ -23,7 +23,7 @@ const ConfigSchema = z.object({
   geminiApiKey: z.string().optional(),
   embeddingModel: z.string().min(1).default('gemini-embedding-001'),
   embeddingDim: z.coerce.number().int().min(64).max(2000).default(768),
-  llmModel: z.string().min(1).default('gemini-2.5-flash'),
+  llmModel: z.string().min(1).default('gemini-3.5-flash-lite'),
   llmTemperature: z.coerce.number().min(0).max(0.5).default(0.1),
   chunkMinTokens: z.coerce.number().int().positive().default(400),
   chunkMaxTokens: z.coerce.number().int().positive().default(800),

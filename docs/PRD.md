@@ -71,7 +71,7 @@ All seven technical amendments are now formally part of the canonical PRD:
 
 ### A3: Gemini AI & Provider Abstraction
 - **Embedding Model**: `gemini-embedding-001` via `@google/genai`, with `outputDimensionality` set by `EMBEDDING_DIM` (default `768`, must be `<= 2000` for `pgvector` HNSW). Each stored segment records `embedding_model_id`.
-- **Generation Model**: `gemini-2.5-flash` via `@google/genai` with `responseMimeType: 'application/json'`, `responseJsonSchema`, and low temperature (`LLM_TEMPERATURE`, default `0.1`).
+- **Generation Model**: `gemini-3.5-flash-lite` via `@google/genai` with `responseMimeType: 'application/json'`, `responseSchema`, and low temperature (`LLM_TEMPERATURE`, default `0.1`).
 - **Configurability**: Both models, dimensions, temperature, and `AI_TIMEOUT_MS` (`25000`) are loaded strictly from server `.env`.
 - **Offline Mock Providers**: Deterministic `MockEmbeddingProvider` and `MockLlmProvider` allow fast, offline unit and integration tests (`EMBEDDING_PROVIDER=mock`, `LLM_PROVIDER=mock`).
 - **Live Verification Requirement**: Passing mock tests does **not** prove live Gemini compatibility; real Gemini embedding + generation must be verified separately against a live `GEMINI_API_KEY` and real PostgreSQL database.

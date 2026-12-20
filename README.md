@@ -13,7 +13,7 @@ Built for **DECODEP HACKDAY 2.0** (Official Problem **FOR06: ForensicQuery — A
 - **Database & Hybrid Retrieval:** PostgreSQL 16 + `pgvector` (HNSW cosine) + `tsvector('simple')` (GIN) + Reciprocal Rank Fusion (`k = 60`), strict `WHERE case_id = $1` isolation
 - **Ingestion & Validation:** `multer` + `file-type` magic-byte & UTF-8 validation, `pdfjs-dist` (PDF page extraction), file-type chunking, 10 MB/file & 50 MB/case transactional quota, in-process FIFO queue with startup recovery
 - **Grounding & Verification:** Server-side `[1..K]` citation mapping, deterministic Citation Validation Gate + 1 silent retry (`ERR-09`), `FR-21` verified sentence-level highlighting, 2-layer abstention (`A1`), and `FR-22` 12-question Case 042 benchmark
-- **AI Adapters:** Swappable `EmbeddingProvider` (`gemini-embedding-001`, 768d) and `LlmProvider` (`gemini-2.5-flash`, `responseSchema`) plus deterministic offline mocks
+- **AI Adapters:** Swappable `EmbeddingProvider` (`gemini-embedding-001`, 768d) and `LlmProvider` (`gemini-3.5-flash-lite`, `responseSchema`) plus deterministic offline mocks
 
 ---
 
