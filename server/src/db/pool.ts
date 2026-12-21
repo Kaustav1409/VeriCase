@@ -9,7 +9,22 @@ export interface DbExecutor {
 }
 
 export function createPool(connectionString: string = config.databaseUrl): Pool {
-  return new Pool({ connectionString });
+  const pool = new Pool({ connectionString });
+  pool.on('error', (err: unknown) => {
+    const rawCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? (err as { code?: unknown }).code
+        : null;
+    const code = typeof rawCode === 'string' && rawCode.length <= 16 ? rawCode : null;
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'pg_pool_idle_client_error',
+        code,
+      }),
+    );
+  });
+  return pool;
 }
 
 export async function withTransaction<T>(
