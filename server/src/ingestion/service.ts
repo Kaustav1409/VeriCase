@@ -5,13 +5,25 @@ import { toPgVector, withTransaction } from '../db/pool.js';
 import type { DocumentRepository } from '../documents/repository.js';
 import type { EmbeddingProvider } from '../embedding-adapter/types.js';
 import { chunkMarkdown, chunkPdfPages, chunkPlainText, type TextChunk } from './chunker.js';
-import { extractDocumentFromFile, ExtractionError } from './extractors.js';
+import {
+  extractDocumentFromBuffer,
+  extractDocumentFromFile,
+  ExtractionError,
+} from './extractors.js';
+import {
+  computeSha256Hex,
+  isStorageKeyOwnedByCase,
+  LocalEvidenceStorage,
+  type EvidenceStorage,
+} from '../storage/index.js';
 
 export interface IngestDocumentInput {
   caseId: string;
   documentId: string;
-  filePath: string;
+  storageKey?: string;
+  filePath?: string;
   filename: string;
+  expectedSha256?: string | null;
 }
 
 export type IngestTextInput = IngestDocumentInput;
@@ -21,13 +33,18 @@ function sleep(ms: number): Promise<void> {
 }
 
 export class IngestionService {
+  private readonly storage: EvidenceStorage;
+
   constructor(
     private readonly pool: Pool,
     private readonly docRepo: DocumentRepository,
     private readonly embedder: EmbeddingProvider,
     private readonly cfg: AppConfig,
     private readonly backoffBaseMs = 250,
-  ) {}
+    storage?: EvidenceStorage,
+  ) {
+    this.storage = storage ?? new LocalEvidenceStorage(cfg.uploadsDir);
+  }
 
   async ingestTextDocument(input: IngestDocumentInput): Promise<{ segmentCount: number; pageCount: number | null }> {
     return this.ingestDocument(input);
@@ -36,11 +53,31 @@ export class IngestionService {
   async ingestDocument(
     input: IngestDocumentInput,
   ): Promise<{ segmentCount: number; pageCount: number | null }> {
-    const { caseId, documentId, filePath, filename } = input;
+    const { caseId, documentId, storageKey, filePath, filename, expectedSha256 } = input;
     try {
       await this.docRepo.updateStatus(caseId, documentId, 'EXTRACTING');
 
-      const extracted = await extractDocumentFromFile(filePath, filename, this.cfg.aiTimeoutMs);
+      let extracted;
+      if (storageKey) {
+        if (!isStorageKeyOwnedByCase(storageKey, caseId)) {
+          throw new ExtractionError('ERR-03', 'Stored source file key is not valid for this case.');
+        }
+        const buffer = await this.storage.getObject(storageKey);
+        if (!buffer) {
+          throw new ExtractionError('ERR-03', 'Stored source file is no longer available.');
+        }
+        if (expectedSha256 && computeSha256Hex(buffer) !== expectedSha256) {
+          throw new ExtractionError(
+            'ERR-03',
+            'Stored source file failed integrity verification. Please delete and re-upload.',
+          );
+        }
+        extracted = await extractDocumentFromBuffer(buffer, filename, this.cfg.aiTimeoutMs);
+      } else if (filePath) {
+        extracted = await extractDocumentFromFile(filePath, filename, this.cfg.aiTimeoutMs);
+      } else {
+        throw new ExtractionError('ERR-03', 'Stored source file location is missing.');
+      }
 
       let chunks: TextChunk[];
       let pageCount: number | null = null;

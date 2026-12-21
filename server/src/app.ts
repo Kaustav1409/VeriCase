@@ -19,6 +19,7 @@ import type { LlmProvider } from './llm-adapter/types.js';
 import { createFixedWindowRateLimiter } from './middleware/rate-limit.js';
 import { RetrievalRepository } from './retrieval/repository.js';
 import { HybridRetrievalService } from './retrieval/service.js';
+import { createEvidenceStorage, type EvidenceStorage } from './storage/index.js';
 
 export interface AppRateLimitOverrides {
   enabled?: boolean;
@@ -32,6 +33,7 @@ export interface AppDeps {
   cfg: AppConfig;
   embedder: EmbeddingProvider;
   llm: LlmProvider;
+  storage?: EvidenceStorage;
   ingestionBackoffBaseMs?: number;
   healthDbTimeoutMs?: number;
   rateLimit?: AppRateLimitOverrides;
@@ -128,6 +130,7 @@ export function createApp(deps: AppDeps): Express {
   );
   app.use(express.json({ limit: '1mb' }));
 
+  const storage = deps.storage ?? createEvidenceStorage(deps.cfg);
   const caseRepo = new CaseRepository(deps.pool);
   const docRepo = new DocumentRepository(deps.pool);
   const retrievalRepo = new RetrievalRepository(deps.pool);
@@ -138,6 +141,7 @@ export function createApp(deps: AppDeps): Express {
     deps.embedder,
     deps.cfg,
     deps.ingestionBackoffBaseMs ?? (deps.cfg.nodeEnv === 'test' ? 0 : 250),
+    storage,
   );
   const queue = new IngestionQueue(
     ingestion,
@@ -146,7 +150,7 @@ export function createApp(deps: AppDeps): Express {
     deps.cfg.ingestionConcurrency,
   );
   const answering = new AnsweringService(docRepo, hybridRetrieval, deps.llm, deps.cfg);
-  const sampleLoader = new SampleCaseLoader(deps.pool, caseRepo, docRepo, queue, deps.cfg);
+  const sampleLoader = new SampleCaseLoader(deps.pool, caseRepo, docRepo, queue, deps.cfg, storage);
   const evalRepo = new EvalRepository(deps.pool);
   const evalService = new EvalService(
     deps.pool,
@@ -206,11 +210,12 @@ export function createApp(deps: AppDeps): Express {
       docRepo,
       queue,
       uploadsDir: deps.cfg.uploadsDir,
+      storage,
     }),
   );
   app.use(
     '/cases/:id/documents',
-    createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg }),
+    createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg, storage }),
   );
   const rateLimitEnabled = deps.rateLimit?.enabled ?? deps.cfg.nodeEnv !== 'test';
   const askRateLimiter = createFixedWindowRateLimiter({

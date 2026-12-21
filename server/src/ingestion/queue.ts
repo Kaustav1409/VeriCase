@@ -74,8 +74,10 @@ export class IngestionQueue {
       const added = this.enqueue({
         caseId: doc.case_id,
         documentId: doc.document_id,
+        storageKey: doc.stored_name,
         filePath: path.join(this.uploadsDir, doc.stored_name),
         filename: doc.filename,
+        expectedSha256: doc.content_sha256 ?? null,
       });
       if (added) reenqueuedCount += 1;
     }

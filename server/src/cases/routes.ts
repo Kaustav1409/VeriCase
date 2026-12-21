@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { DocumentRepository } from '../documents/repository.js';
 import type { IngestionQueue } from '../ingestion/queue.js';
 import { safeUnlinkStoredFile } from '../ingestion/storage.js';
+import type { EvidenceStorage } from '../storage/index.js';
 import type { CaseRepository } from './repository.js';
 import type { SampleCaseLoader } from './sample-loader.js';
 
@@ -29,6 +30,7 @@ export interface CasesRouterCleanupDeps {
   docRepo: DocumentRepository;
   queue: IngestionQueue;
   uploadsDir: string;
+  storage?: EvidenceStorage;
 }
 
 export function createCasesRouter(
@@ -155,12 +157,14 @@ export function createCasesRouter(
         return;
       }
 
-      // Safely unlink stored files belonging to this case; surface any real unlink failure as ERR-12
+      // Safely remove stored objects belonging to this case; surface any real cleanup failure as ERR-12
       let failedCleanupCount = 0;
       if (cleanupDeps && storedNames.length > 0) {
         for (const storedName of storedNames) {
-          const unlinkRes = await safeUnlinkStoredFile(cleanupDeps.uploadsDir, storedName);
-          if (!unlinkRes.ok) {
+          const deleteRes = cleanupDeps.storage
+            ? await cleanupDeps.storage.deleteObject(storedName)
+            : await safeUnlinkStoredFile(cleanupDeps.uploadsDir, storedName);
+          if (!deleteRes.ok) {
             failedCleanupCount += 1;
           }
         }

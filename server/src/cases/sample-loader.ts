@@ -8,6 +8,13 @@ import type { DocumentRecord, DocumentRepository } from '../documents/repository
 import type { IngestionQueue } from '../ingestion/queue.js';
 import type { IngestDocumentInput } from '../ingestion/service.js';
 import { validateUploadedFile, type FileValidationResult } from '../ingestion/validator.js';
+import {
+  buildCaseStorageKey,
+  computeSha256Hex,
+  isStorageKeyOwnedByCase,
+  LocalEvidenceStorage,
+  type EvidenceStorage,
+} from '../storage/index.js';
 import type { CaseRecord, CaseRepository } from './repository.js';
 
 export const SAMPLE_CASE_TITLE = 'Case 042 — Meridian Lab After-Hours Access';
@@ -77,6 +84,7 @@ function makeSampleError(
 
 export class SampleCaseLoader {
   private inFlightPromise: Promise<LoadSampleResult> | null = null;
+  private readonly storage: EvidenceStorage;
 
   constructor(
     private readonly pool: Pool,
@@ -84,7 +92,10 @@ export class SampleCaseLoader {
     private readonly docRepo: DocumentRepository,
     private readonly queue: IngestionQueue,
     private readonly cfg: AppConfig,
-  ) {}
+    storage?: EvidenceStorage,
+  ) {
+    this.storage = storage ?? new LocalEvidenceStorage(cfg.uploadsDir);
+  }
 
   /**
    * Concurrency-safe entry point:
@@ -152,10 +163,18 @@ export class SampleCaseLoader {
     if (doc.size_bytes !== sample.buffer.length) {
       return 'CONTENT_MISMATCH';
     }
-    const storedPath = path.join(this.cfg.uploadsDir, doc.stored_name);
+    if (doc.content_sha256 && doc.content_sha256 !== sample.sha256) {
+      return 'CONTENT_MISMATCH';
+    }
+    if (!isStorageKeyOwnedByCase(doc.stored_name, doc.case_id)) {
+      return 'MISSING_FILE';
+    }
     try {
-      const diskBytes = await fs.readFile(storedPath);
-      return sha256Hex(diskBytes) === sample.sha256 ? 'MATCH' : 'CONTENT_MISMATCH';
+      const storedBytes = await this.storage.getObject(doc.stored_name);
+      if (!storedBytes) {
+        return 'MISSING_FILE';
+      }
+      return computeSha256Hex(storedBytes) === sample.sha256 ? 'MATCH' : 'CONTENT_MISMATCH';
     } catch {
       return 'MISSING_FILE';
     }
@@ -207,10 +226,9 @@ export class SampleCaseLoader {
   private async executeLoad(): Promise<LoadSampleResult> {
     // 1. Pre-flight disk read and file validation outside the DB transaction
     const sampleFiles = await this.prepareSampleFiles();
-    await fs.mkdir(this.cfg.uploadsDir, { recursive: true });
     const maxCaseSizeBytes = this.cfg.maxCaseSizeMb * 1024 * 1024;
 
-    const writtenDiskPaths: string[] = [];
+    const writtenStorageKeys: string[] = [];
     const jobsToEnqueue: PendingQueueJob[] = [];
 
     let txOutcome: {
@@ -320,8 +338,9 @@ export class SampleCaseLoader {
                   input: {
                     caseId,
                     documentId: reset.document_id,
-                    filePath: path.join(this.cfg.uploadsDir, reset.stored_name),
+                    storageKey: reset.stored_name,
                     filename: reset.filename,
+                    expectedSha256: sample.sha256,
                   },
                   isRetry: true,
                   resultIndex,
@@ -386,26 +405,25 @@ export class SampleCaseLoader {
             continue;
           }
 
-          const storedName = `${crypto.randomUUID()}${sample.validation.extension}`;
-          const destPath = path.join(this.cfg.uploadsDir, storedName);
+          const storedName = buildCaseStorageKey(caseId, sample.validation.extension);
 
           try {
-            await fs.writeFile(destPath, sample.buffer);
-            writtenDiskPaths.push(destPath);
+            await this.storage.putObject(storedName, sample.buffer, sample.validation.canonicalMime);
+            writtenStorageKeys.push(storedName);
           } catch {
             results.push({
               filename: sample.validation.safeFilename,
               status: 'REJECTED',
               error_id: 'ERR-05',
-              message: 'Failed to store sample file on disk.',
+              message: 'Failed to store sample file in storage.',
             });
             continue;
           }
 
           const documentId = crypto.randomUUID();
           const insRes = await client.query<DocumentRecord>(
-            `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, status)
-             VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED')
+            `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, content_sha256, storage_provider, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'QUEUED')
              RETURNING *`,
             [
               documentId,
@@ -414,6 +432,8 @@ export class SampleCaseLoader {
               storedName,
               sample.validation.canonicalMime,
               sample.buffer.length,
+              sample.sha256,
+              this.storage.providerName,
             ],
           );
           const insertedDoc = insRes.rows[0];
@@ -430,8 +450,9 @@ export class SampleCaseLoader {
             input: {
               caseId,
               documentId: insertedDoc.document_id,
-              filePath: destPath,
+              storageKey: storedName,
               filename: insertedDoc.filename,
+              expectedSha256: sample.sha256,
             },
             isRetry: false,
             resultIndex,
@@ -488,9 +509,9 @@ export class SampleCaseLoader {
         };
       });
     } catch (err) {
-      // Clean up any disk files written before transaction rollback/failure
+      // Clean up any objects written before transaction rollback/failure
       await Promise.all(
-        writtenDiskPaths.map((filePath) => fs.unlink(filePath).catch(() => undefined)),
+        writtenStorageKeys.map((key) => this.storage.deleteObject(key).catch(() => undefined)),
       );
       throw err;
     }

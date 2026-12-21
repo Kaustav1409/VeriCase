@@ -45,6 +45,7 @@ const ConfigSchema = z.object({
   evalRateLimitMax: z.coerce.number().int().min(1).max(100).default(3),
   evalRateLimitWindowMs: z.coerce.number().int().min(1000).max(3600000).default(300000),
   trustProxyHops: z.coerce.number().int().min(0).max(5).optional(),
+  storageProvider: z.enum(['local']).default('local'),
   uploadsDir: z
     .string()
     .default(path.resolve(__dirname, '../../uploads')),
@@ -88,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     evalRateLimitMax: env.EVAL_RATE_LIMIT_MAX,
     evalRateLimitWindowMs: env.EVAL_RATE_LIMIT_WINDOW_MS,
     trustProxyHops: env.TRUST_PROXY_HOPS,
+    storageProvider: env.STORAGE_PROVIDER,
     uploadsDir: env.UPLOADS_DIR,
     sampleDataDir: env.SAMPLE_DATA_DIR,
   });

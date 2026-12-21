@@ -121,20 +121,19 @@ export async function extractPdfPages(
   }
 }
 
-export async function extractDocumentFromFile(
-  filePath: string,
+export async function extractDocumentFromBuffer(
+  buffer: Buffer,
   filename: string,
   timeoutMs = 25000,
 ): Promise<ExtractedDocument> {
   const ext = path.extname(filename).toLowerCase();
 
   if (ext === '.pdf') {
-    const buffer = await fs.readFile(filePath);
     const { pageCount, pages } = await extractPdfPages(buffer, timeoutMs);
     return { kind: 'pdf', pageCount, pages };
   }
 
-  const rawText = await fs.readFile(filePath, 'utf8');
+  const rawText = buffer.toString('utf8');
   const trimmedLen = rawText.replace(/\s+/g, '').length;
   if (trimmedLen < 10) {
     throw new ExtractionError('ERR-04', 'File contains insufficient extractable text.');
@@ -144,4 +143,13 @@ export async function extractDocumentFromFile(
     return { kind: 'markdown', text: rawText };
   }
   return { kind: 'text', text: rawText };
+}
+
+export async function extractDocumentFromFile(
+  filePath: string,
+  filename: string,
+  timeoutMs = 25000,
+): Promise<ExtractedDocument> {
+  const buffer = await fs.readFile(filePath);
+  return extractDocumentFromBuffer(buffer, filename, timeoutMs);
 }

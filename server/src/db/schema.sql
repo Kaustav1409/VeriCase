@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS documents (
   stored_name TEXT NOT NULL,
   mime_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
+  content_sha256 CHAR(64),
+  storage_provider VARCHAR(16) NOT NULL DEFAULT 'local',
   status VARCHAR(24) NOT NULL DEFAULT 'QUEUED',
   error_message TEXT,
   page_count INTEGER,
