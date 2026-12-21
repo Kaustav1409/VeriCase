@@ -745,7 +745,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
 
     const baseCfg = loadConfig({ NODE_ENV: 'test' });
     expect(() =>
-      createEvidenceStorage({ ...baseCfg, storageProvider: 's3' as unknown as 'local' }),
+      createEvidenceStorage({ ...baseCfg, storageProvider: 'gcs' as unknown as 'local' }),
     ).toThrow(/Unsupported STORAGE_PROVIDER/);
   });
 });
