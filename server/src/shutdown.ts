@@ -1,5 +1,6 @@
 export interface CloseableServer {
   close(callback?: (err?: Error) => void): void;
+  closeIdleConnections?(): void;
 }
 
 export interface DrainableQueue {
@@ -83,6 +84,12 @@ export function createGracefulShutdown(
         server.close(() => resolve());
       } catch {
         resolve();
+        return;
+      }
+      try {
+        server.closeIdleConnections?.();
+      } catch {
+        // Best-effort idle keep-alive cleanup; server.close() still governs completion
       }
     });
   }

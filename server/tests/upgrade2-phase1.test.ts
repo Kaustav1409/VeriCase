@@ -111,4 +111,14 @@ describe('Upgrade 2 Phase 1 — Security Headers & Pool Error Handling', () => {
     expect(queries).toEqual(['BEGIN', 'ROLLBACK']);
     expect(release).toHaveBeenCalledTimes(1);
   });
+
+  it('configures an explicit 10,000 ms connectionTimeoutMillis on the PostgreSQL pool', async () => {
+    const pool = createPool('postgres://user:pass@localhost:5432/vericase');
+    try {
+      expect(pool.options.connectionTimeoutMillis).toBe(10_000);
+      expect(pool.options.connectionString).toBe('postgres://user:pass@localhost:5432/vericase');
+    } finally {
+      await pool.end();
+    }
+  });
 });

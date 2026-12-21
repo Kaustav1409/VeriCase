@@ -8,8 +8,13 @@ export interface DbExecutor {
   ): Promise<QueryResult<T>>;
 }
 
+const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
+
 export function createPool(connectionString: string = config.databaseUrl): Pool {
-  const pool = new Pool({ connectionString });
+  const pool = new Pool({
+    connectionString,
+    connectionTimeoutMillis: DEFAULT_CONNECTION_TIMEOUT_MS,
+  });
   pool.on('error', (err: unknown) => {
     const rawCode =
       typeof err === 'object' && err !== null && 'code' in err

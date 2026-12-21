@@ -161,6 +161,8 @@ export interface EvalRunDetail extends EvalRunListItem {
 
 export interface HealthResponse {
   status: string;
+  database?: 'connected' | 'disconnected';
+  db_latency_ms?: number | null;
   embedding_model: string;
   llm_model: string;
   queue: {

@@ -151,6 +151,60 @@ describe('Upgrade 2 Phase 4B — Graceful Shutdown Coordinator', () => {
     ]);
   });
 
+  it('calls closeIdleConnections when available without prematurely closing active requests', async () => {
+    const order: string[] = [];
+    const { logger } = makeMockLogger();
+    const exitSpy = vi.fn();
+    let finishActiveRequest!: () => void;
+
+    const server = {
+      close: vi.fn((cb?: () => void) => {
+        order.push('server.close');
+        finishActiveRequest = () => {
+          order.push('active_request_finished');
+          cb?.();
+        };
+      }),
+      closeIdleConnections: vi.fn(() => {
+        order.push('server.closeIdleConnections');
+      }),
+    };
+    const pool = {
+      end: vi.fn(async () => {
+        order.push('pool.end');
+      }),
+    };
+
+    const shutdown = createGracefulShutdown({
+      server,
+      pool,
+      timeoutMs: 5000,
+      onExit: exitSpy,
+      logger,
+    });
+
+    const shutdownPromise = shutdown('SIGTERM');
+    await Promise.resolve();
+
+    // closeIdleConnections ran immediately after server.close, while active request is still settling
+    expect(server.close).toHaveBeenCalledTimes(1);
+    expect(server.closeIdleConnections).toHaveBeenCalledTimes(1);
+    expect(pool.end).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    finishActiveRequest();
+    await shutdownPromise;
+
+    expect(order).toEqual([
+      'server.close',
+      'server.closeIdleConnections',
+      'active_request_finished',
+      'pool.end',
+    ]);
+    expect(pool.end).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(0);
+  });
+
   it('bounds hung HTTP server.close() with timeout, attempts pool cleanup once, and exits with code 1 exactly once', async () => {
     const { logger, logs } = makeMockLogger();
     const exitSpy = vi.fn();
