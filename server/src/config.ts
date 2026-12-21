@@ -45,13 +45,72 @@ const ConfigSchema = z.object({
   evalRateLimitMax: z.coerce.number().int().min(1).max(100).default(3),
   evalRateLimitWindowMs: z.coerce.number().int().min(1000).max(3600000).default(300000),
   trustProxyHops: z.coerce.number().int().min(0).max(5).optional(),
-  storageProvider: z.enum(['local']).default('local'),
+  storageProvider: z.enum(['local', 's3']).default('local'),
+  s3Endpoint: z.string().trim().min(1).optional(),
+  s3Region: z.string().trim().min(1).default('auto'),
+  s3Bucket: z.string().trim().min(1).optional(),
+  s3AccessKeyId: z.string().trim().min(1).optional(),
+  s3SecretAccessKey: z.string().trim().min(1).optional(),
+  s3ForcePathStyle: z
+    .preprocess((v) => v === true || v === 'true' || v === '1', z.boolean())
+    .default(false),
+  s3KeyPrefix: z.string().trim().optional(),
   uploadsDir: z
     .string()
     .default(path.resolve(__dirname, '../../uploads')),
   sampleDataDir: z
     .string()
     .default(path.resolve(__dirname, '../../sample-data/case-042')),
+}).superRefine((data, ctx) => {
+  if (data.storageProvider === 's3') {
+    if (!data.s3Bucket) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['s3Bucket'],
+        message: 'S3_BUCKET is required when STORAGE_PROVIDER=s3',
+      });
+    }
+    if (!data.s3AccessKeyId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['s3AccessKeyId'],
+        message: 'S3_ACCESS_KEY_ID is required when STORAGE_PROVIDER=s3',
+      });
+    }
+    if (!data.s3SecretAccessKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['s3SecretAccessKey'],
+        message: 'S3_SECRET_ACCESS_KEY is required when STORAGE_PROVIDER=s3',
+      });
+    }
+    if (data.s3Endpoint) {
+      try {
+        const parsed = new URL(data.s3Endpoint);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          throw new Error('invalid protocol');
+        }
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['s3Endpoint'],
+          message: 'S3_ENDPOINT must be a valid http(s) URL',
+        });
+      }
+    }
+    if (
+      data.s3KeyPrefix &&
+      (data.s3KeyPrefix.includes('..') ||
+        data.s3KeyPrefix.includes('\\') ||
+        data.s3KeyPrefix.includes('\0'))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['s3KeyPrefix'],
+        message: 'S3_KEY_PREFIX contains unsafe path characters',
+      });
+    }
+  }
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -90,6 +149,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     evalRateLimitWindowMs: env.EVAL_RATE_LIMIT_WINDOW_MS,
     trustProxyHops: env.TRUST_PROXY_HOPS,
     storageProvider: env.STORAGE_PROVIDER,
+    s3Endpoint: env.S3_ENDPOINT,
+    s3Region: env.S3_REGION,
+    s3Bucket: env.S3_BUCKET,
+    s3AccessKeyId: env.S3_ACCESS_KEY_ID,
+    s3SecretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    s3ForcePathStyle: env.S3_FORCE_PATH_STYLE,
+    s3KeyPrefix: env.S3_KEY_PREFIX,
     uploadsDir: env.UPLOADS_DIR,
     sampleDataDir: env.SAMPLE_DATA_DIR,
   });
