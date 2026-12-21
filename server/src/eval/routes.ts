@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { EvalService } from './service.js';
 
@@ -11,10 +11,15 @@ const RunEvalBodySchema = z
 
 const UuidSchema = z.string().uuid();
 
-export function createEvalRouter(evalService: EvalService): Router {
+const passthroughMiddleware: RequestHandler = (_req, _res, next) => next();
+
+export function createEvalRouter(
+  evalService: EvalService,
+  runRateLimiter: RequestHandler = passthroughMiddleware,
+): Router {
   const router = Router();
 
-  router.post('/run', async (req, res, next) => {
+  router.post('/run', runRateLimiter, async (req, res, next) => {
     try {
       const parsed = RunEvalBodySchema.safeParse(req.body ?? {});
       if (!parsed.success) {

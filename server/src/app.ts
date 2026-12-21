@@ -16,8 +16,16 @@ import { EvalService } from './eval/service.js';
 import { IngestionQueue } from './ingestion/queue.js';
 import { IngestionService } from './ingestion/service.js';
 import type { LlmProvider } from './llm-adapter/types.js';
+import { createFixedWindowRateLimiter } from './middleware/rate-limit.js';
 import { RetrievalRepository } from './retrieval/repository.js';
 import { HybridRetrievalService } from './retrieval/service.js';
+
+export interface AppRateLimitOverrides {
+  enabled?: boolean;
+  nowFn?: () => number;
+  maxEntries?: number;
+  keyGenerator?: (req: Request) => string;
+}
 
 export interface AppDeps {
   pool: Pool;
@@ -26,6 +34,7 @@ export interface AppDeps {
   llm: LlmProvider;
   ingestionBackoffBaseMs?: number;
   healthDbTimeoutMs?: number;
+  rateLimit?: AppRateLimitOverrides;
 }
 
 const DEFAULT_HEALTH_DB_TIMEOUT_MS = 5000;
@@ -91,6 +100,10 @@ function parseAllowedOrigins(cfg: AppConfig): Set<string> {
 export function createApp(deps: AppDeps): Express {
   const app = express();
   const allowedOrigins = parseAllowedOrigins(deps.cfg);
+
+  // Trust exactly 1 proxy hop in production (Render reverse proxy); 0 in dev/test unless configured.
+  const trustProxyHops = deps.cfg.trustProxyHops ?? (deps.cfg.nodeEnv === 'production' ? 1 : 0);
+  app.set('trust proxy', trustProxyHops);
 
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -199,8 +212,26 @@ export function createApp(deps: AppDeps): Express {
     '/cases/:id/documents',
     createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg }),
   );
-  app.use('/cases/:id/ask', createAskRouter({ caseRepo, answering }));
-  app.use('/eval', createEvalRouter(evalService));
+  const rateLimitEnabled = deps.rateLimit?.enabled ?? deps.cfg.nodeEnv !== 'test';
+  const askRateLimiter = createFixedWindowRateLimiter({
+    maxRequests: deps.cfg.askRateLimitMax,
+    windowMs: deps.cfg.askRateLimitWindowMs,
+    maxEntries: deps.rateLimit?.maxEntries,
+    enabled: rateLimitEnabled,
+    nowFn: deps.rateLimit?.nowFn,
+    keyGenerator: deps.rateLimit?.keyGenerator,
+  });
+  const evalRunRateLimiter = createFixedWindowRateLimiter({
+    maxRequests: deps.cfg.evalRateLimitMax,
+    windowMs: deps.cfg.evalRateLimitWindowMs,
+    maxEntries: deps.rateLimit?.maxEntries,
+    enabled: rateLimitEnabled,
+    nowFn: deps.rateLimit?.nowFn,
+    keyGenerator: deps.rateLimit?.keyGenerator,
+  });
+
+  app.use('/cases/:id/ask', askRateLimiter, createAskRouter({ caseRepo, answering }));
+  app.use('/eval', createEvalRouter(evalService, evalRunRateLimiter));
 
   // Global error handler — never leak stack traces or raw provider secrets (Rule 7)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

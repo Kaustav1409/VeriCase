@@ -40,6 +40,11 @@ const ConfigSchema = z.object({
   ingestionConcurrency: z.coerce.number().int().min(1).max(8).default(2),
   aiTimeoutMs: z.coerce.number().int().positive().default(25000),
   evalPacingMs: z.coerce.number().int().min(0).default(1500),
+  askRateLimitMax: z.coerce.number().int().min(1).max(1000).default(30),
+  askRateLimitWindowMs: z.coerce.number().int().min(1000).max(3600000).default(60000),
+  evalRateLimitMax: z.coerce.number().int().min(1).max(100).default(3),
+  evalRateLimitWindowMs: z.coerce.number().int().min(1000).max(3600000).default(300000),
+  trustProxyHops: z.coerce.number().int().min(0).max(5).optional(),
   uploadsDir: z
     .string()
     .default(path.resolve(__dirname, '../../uploads')),
@@ -78,6 +83,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ingestionConcurrency: env.INGESTION_CONCURRENCY,
     aiTimeoutMs: env.AI_TIMEOUT_MS,
     evalPacingMs: env.EVAL_PACING_MS,
+    askRateLimitMax: env.ASK_RATE_LIMIT_MAX,
+    askRateLimitWindowMs: env.ASK_RATE_LIMIT_WINDOW_MS,
+    evalRateLimitMax: env.EVAL_RATE_LIMIT_MAX,
+    evalRateLimitWindowMs: env.EVAL_RATE_LIMIT_WINDOW_MS,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
     uploadsDir: env.UPLOADS_DIR,
     sampleDataDir: env.SAMPLE_DATA_DIR,
   });
