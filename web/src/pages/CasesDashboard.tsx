@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowDown,
   ArrowRight,
   BarChart3,
+  Check,
   CheckCircle2,
   Database,
   FileStack,
   FolderOpen,
   FolderPlus,
   Loader2,
+  Pencil,
   Radar,
   Search,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api, ApiClientError } from '../api/client';
 import type {
@@ -55,6 +58,12 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CaseRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Inline Case Rename state (PATCH /cases/:id)
+  const [renamingCaseId, setRenamingCaseId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   // Sample Case 042 loader state
   const [loadingSample, setLoadingSample] = useState(false);
@@ -215,6 +224,42 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
       setError(err instanceof ApiClientError ? err.message : 'Could not delete case.');
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleSaveCaseRename(e: FormEvent, target: CaseRecord) {
+    e.preventDefault();
+    if (savingRename) return;
+    const trimmed = renameDraft.trim();
+    if (trimmed.length < 3 || trimmed.length > 120) {
+      setRenameError('Case title must be between 3 and 120 characters.');
+      return;
+    }
+    if (trimmed === target.title) {
+      setRenamingCaseId(null);
+      setRenameError(null);
+      return;
+    }
+    setSavingRename(true);
+    setRenameError(null);
+    try {
+      const updated = await api.updateCase(target.case_id, { title: trimmed });
+      if (!mountedRef.current) return;
+      setCases((prev) =>
+        prev.map((item) =>
+          item.case_id === target.case_id
+            ? { ...item, title: updated.title, updated_at: updated.updated_at }
+            : item,
+        ),
+      );
+      setRenamingCaseId(null);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setRenameError(
+        err instanceof ApiClientError ? err.message : 'Could not rename case. Please try again.',
+      );
+    } finally {
+      if (mountedRef.current) setSavingRename(false);
     }
   }
 
@@ -737,6 +782,18 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
                           </span>
                           <button
                             type="button"
+                            onClick={() => {
+                              setRenamingCaseId(c.case_id);
+                              setRenameDraft(c.title);
+                              setRenameError(null);
+                            }}
+                            aria-label={`Rename case ${c.title}`}
+                            className="rounded p-1 text-muted transition-colors hover:bg-obsidian-800 hover:text-ivory focus:outline-none focus:ring-2 focus:ring-crimson-500"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setDeleteTarget(c)}
                             aria-label={`Delete case ${c.title}`}
                             className="rounded p-1 text-muted transition-colors hover:bg-crimson-950 hover:text-crimson-400 focus:outline-none focus:ring-2 focus:ring-crimson-500"
@@ -746,9 +803,57 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
                         </div>
                       </div>
 
-                      <h3 className="mt-4 font-display text-lg font-bold leading-snug text-ivory line-clamp-2 transition-colors group-hover:text-white">
-                        {c.title}
-                      </h3>
+                      {renamingCaseId === c.case_id ? (
+                        <form
+                          onSubmit={(e) => void handleSaveCaseRename(e, c)}
+                          className="mt-3 space-y-2"
+                        >
+                          <input
+                            type="text"
+                            maxLength={120}
+                            disabled={savingRename}
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            aria-label={`Edit title for ${c.title}`}
+                            className="w-full rounded-md border border-ash-500/80 bg-obsidian-850 px-2.5 py-1.5 text-xs font-semibold text-white focus:border-crimson-500 focus:outline-none focus:ring-2 focus:ring-crimson-500/40 disabled:opacity-60"
+                          />
+                          {renameError && (
+                            <p role="alert" className="text-[11px] text-crimson-400">
+                              {renameError}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="submit"
+                              disabled={savingRename}
+                              className="inline-flex items-center gap-1 rounded bg-crimson-600 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-ivory hover:bg-crimson-500 disabled:opacity-50"
+                            >
+                              {savingRename ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              {savingRename ? 'Saving...' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingRename}
+                              onClick={() => {
+                                setRenamingCaseId(null);
+                                setRenameError(null);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-ash-700 bg-obsidian-800 px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-obsidian-700 disabled:opacity-50"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <h3 className="mt-4 font-display text-lg font-bold leading-snug text-ivory line-clamp-2 transition-colors group-hover:text-white">
+                          {c.title}
+                        </h3>
+                      )}
 
                       {c.description ? (
                         <p className="mt-2 text-xs leading-relaxed text-ink line-clamp-2">

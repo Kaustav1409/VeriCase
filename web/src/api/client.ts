@@ -78,6 +78,17 @@ export const api = {
     return requestJson<CaseRecord>(`/cases/${encodeURIComponent(caseId)}`);
   },
 
+  updateCase(
+    caseId: string,
+    patch: { title?: string; description?: string },
+  ): Promise<CaseRecord> {
+    return requestJson<CaseRecord>(`/cases/${encodeURIComponent(caseId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+  },
+
   deleteCase(caseId: string): Promise<{ deleted: true; case_id: string }> {
     return requestJson<{ deleted: true; case_id: string }>(`/cases/${encodeURIComponent(caseId)}`, {
       method: 'DELETE',

@@ -1,14 +1,20 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   FileStack,
   FolderOpen,
   Layers,
+  Loader2,
   MessageSquare,
   Network,
+  Pencil,
   ShieldCheck,
+  X,
 } from 'lucide-react';
+import { api, ApiClientError } from '../api/client';
 import type { CaseRecord, DocumentRecord, SessionTurn } from '../api/types';
 import { classifyDocument } from '../utils/evidenceMeta';
 import { formatBytes, formatTimestamp, MAX_CASE_SIZE_BYTES } from '../utils/format';
@@ -28,6 +34,7 @@ interface CaseBriefingProps {
   turns: SessionTurn[];
   totalBytes: number;
   onSwitchView: (view: WorkspaceView) => void;
+  onCaseUpdated?: (updated: CaseRecord) => void;
 }
 
 export function CaseBriefing({
@@ -36,7 +43,50 @@ export function CaseBriefing({
   turns,
   totalBytes,
   onSwitchView,
+  onCaseUpdated,
 }: CaseBriefingProps) {
+  const [renaming, setRenaming] = useState(false);
+  const [renameTitle, setRenameTitle] = useState(caseInfo?.title ?? '');
+  const [savingRename, setSavingRename] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renameSuccess, setRenameSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRenaming(false);
+    setRenameTitle(caseInfo?.title ?? '');
+    setRenameError(null);
+    setRenameSuccess(null);
+  }, [caseInfo?.case_id]);
+
+  async function handleSaveRename(e: FormEvent) {
+    e.preventDefault();
+    if (!caseInfo || savingRename) return;
+    const trimmed = renameTitle.trim();
+    if (trimmed.length < 3 || trimmed.length > 120) {
+      setRenameError('Case title must be between 3 and 120 characters.');
+      return;
+    }
+    if (trimmed === caseInfo.title) {
+      setRenaming(false);
+      setRenameError(null);
+      return;
+    }
+    setSavingRename(true);
+    setRenameError(null);
+    setRenameSuccess(null);
+    try {
+      const updated = await api.updateCase(caseInfo.case_id, { title: trimmed });
+      onCaseUpdated?.(updated);
+      setRenaming(false);
+      setRenameSuccess('Case name updated.');
+    } catch (err) {
+      setRenameError(
+        err instanceof ApiClientError ? err.message : 'Unable to rename case. Please try again.',
+      );
+    } finally {
+      setSavingRename(false);
+    }
+  }
   const indexedCount = documents.filter((d) => d.status === 'INDEXED').length;
   const failedCount = documents.filter((d) => d.status === 'FAILED').length;
   const inFlightCount = documents.filter(
@@ -72,9 +122,78 @@ export function CaseBriefing({
                   </>
                 )}
               </div>
-              <h1 className="mt-2 font-display text-2xl font-bold text-ivory sm:text-3xl">
-                {caseInfo?.title ?? 'Investigation Case'}
-              </h1>
+              {renaming && caseInfo ? (
+                <form onSubmit={(e) => void handleSaveRename(e)} className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={120}
+                      disabled={savingRename}
+                      value={renameTitle}
+                      onChange={(e) => setRenameTitle(e.target.value)}
+                      aria-label="Edit case title"
+                      className="min-w-[240px] flex-1 rounded-lg border border-ash-500/80 bg-obsidian-850 px-3 py-1.5 text-sm font-semibold text-white focus:border-crimson-500 focus:outline-none focus:ring-2 focus:ring-crimson-500/40 disabled:opacity-60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingRename}
+                      className="inline-flex items-center gap-1 rounded-lg bg-crimson-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-ivory hover:bg-crimson-500 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-crimson-400"
+                    >
+                      {savingRename ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {savingRename ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingRename}
+                      onClick={() => {
+                        setRenaming(false);
+                        setRenameTitle(caseInfo.title);
+                        setRenameError(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-ash-700 bg-obsidian-800 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-obsidian-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-crimson-500"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Cancel
+                    </button>
+                  </div>
+                  {renameError && (
+                    <p role="alert" className="text-xs text-crimson-400">
+                      {renameError}
+                    </p>
+                  )}
+                </form>
+              ) : (
+                <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                  <h1 className="font-display text-2xl font-bold text-ivory sm:text-3xl">
+                    {caseInfo?.title ?? 'Investigation Case'}
+                  </h1>
+                  {caseInfo && onCaseUpdated && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameTitle(caseInfo.title);
+                        setRenameError(null);
+                        setRenameSuccess(null);
+                        setRenaming(true);
+                      }}
+                      aria-label={`Rename case ${caseInfo.title}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-ash-700 bg-obsidian-850 px-2 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-crimson-500/60 hover:text-ivory focus:outline-none focus:ring-2 focus:ring-crimson-500"
+                    >
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                      Rename
+                    </button>
+                  )}
+                </div>
+              )}
+              {renameSuccess && !renaming && (
+                <p role="status" className="mt-1 font-mono text-[11px] text-verified">
+                  {renameSuccess}
+                </p>
+              )}
               <p className="mt-3 text-sm leading-relaxed text-ink/85">
                 {caseInfo?.description?.trim()
                   ? caseInfo.description

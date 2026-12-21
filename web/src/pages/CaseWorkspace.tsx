@@ -245,6 +245,7 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
             turns={turns}
             totalBytes={docs.totalBytes}
             onSwitchView={setActiveView}
+            onCaseUpdated={(updated) => setCaseInfo(updated)}
           />
         </main>
       )}
@@ -280,6 +281,7 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
         <main className="relative z-10 flex-1 overflow-hidden">
           <FindingsPanel
             caseId={caseId}
+            caseInfo={caseInfo}
             turns={turns}
             onInspectTurn={handleInspectFromFindings}
           />
