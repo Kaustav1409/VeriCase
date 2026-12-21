@@ -7,7 +7,9 @@ export class IngestionQueue {
   private readonly queuedIds = new Set<string>();
   private readonly inFlightIds = new Set<string>();
   private readonly idleWaiters: Array<() => void> = [];
+  private readonly drainWaiters: Array<() => void> = [];
   private readonly concurrency: number;
+  private shuttingDown = false;
 
   constructor(
     private readonly ingestion: IngestionService,
@@ -20,9 +22,12 @@ export class IngestionQueue {
 
   /**
    * Enqueues a document for background ingestion.
-   * Returns false if the document is already queued or currently processing (duplicate protection).
+   * Returns false if shutdown has begun or the document is already queued/processing.
    */
   enqueue(job: IngestDocumentInput): boolean {
+    if (this.shuttingDown) {
+      return false;
+    }
     if (this.queuedIds.has(job.documentId) || this.inFlightIds.has(job.documentId)) {
       return false;
     }
@@ -90,8 +95,26 @@ export class IngestionQueue {
     });
   }
 
+  /**
+   * Initiates graceful queue shutdown: stops accepting new jobs and stops starting
+   * additional pending jobs (preserving QUEUED DB records for startup recovery),
+   * while resolving once all currently executing in-flight jobs finish.
+   */
+  drainInFlight(): Promise<void> {
+    this.shuttingDown = true;
+    if (this.inFlightIds.size === 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.drainWaiters.push(resolve);
+    });
+  }
+
   private pump(): void {
-    while (this.inFlightIds.size < this.concurrency && this.pending.length > 0) {
+    if (this.shuttingDown) {
+      return;
+    }
+    while (!this.shuttingDown && this.inFlightIds.size < this.concurrency && this.pending.length > 0) {
       const job = this.pending.shift()!;
       this.queuedIds.delete(job.documentId);
       this.inFlightIds.add(job.documentId);
@@ -103,8 +126,16 @@ export class IngestionQueue {
         })
         .finally(() => {
           this.inFlightIds.delete(job.documentId);
-          this.pump();
-          if (this.pending.length === 0 && this.inFlightIds.size === 0) {
+          if (!this.shuttingDown) {
+            this.pump();
+          }
+          if (this.inFlightIds.size === 0) {
+            while (this.drainWaiters.length > 0) {
+              const resolve = this.drainWaiters.shift();
+              resolve?.();
+            }
+          }
+          if (!this.shuttingDown && this.pending.length === 0 && this.inFlightIds.size === 0) {
             while (this.idleWaiters.length > 0) {
               const resolve = this.idleWaiters.shift();
               resolve?.();

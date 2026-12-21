@@ -4,6 +4,7 @@ import { createPool } from './db/pool.js';
 import { createEmbeddingProvider } from './embedding-adapter/index.js';
 import type { IngestionQueue } from './ingestion/queue.js';
 import { createLlmProvider } from './llm-adapter/index.js';
+import { createGracefulShutdown } from './shutdown.js';
 
 const pool = createPool(config.databaseUrl);
 const embedder = createEmbeddingProvider(config);
@@ -35,7 +36,7 @@ async function start() {
     }
   }
 
-  app.listen(config.port, () => {
+  const server = app.listen(config.port, () => {
     console.log(
       JSON.stringify({
         level: 'info',
@@ -45,6 +46,19 @@ async function start() {
         llm_provider: config.llmProvider,
       }),
     );
+  });
+
+  const shutdown = createGracefulShutdown({
+    server,
+    queue,
+    pool,
+  });
+
+  process.once('SIGTERM', () => {
+    void shutdown('SIGTERM');
+  });
+  process.once('SIGINT', () => {
+    void shutdown('SIGINT');
   });
 }
 
