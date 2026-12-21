@@ -25,6 +25,51 @@ export interface AppDeps {
   embedder: EmbeddingProvider;
   llm: LlmProvider;
   ingestionBackoffBaseMs?: number;
+  healthDbTimeoutMs?: number;
+}
+
+const DEFAULT_HEALTH_DB_TIMEOUT_MS = 5000;
+
+async function probeDatabaseHealth(
+  pool: Pool,
+  timeoutMs: number,
+): Promise<{ connected: true; latencyMs: number } | { connected: false; reason: 'timeout' | 'query_error' }> {
+  const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
+
+  const queryPromise = Promise.resolve().then(() => pool.query('SELECT 1'));
+  // Absorb any late rejection if timeout wins the race so Node never sees an unhandled rejection
+  void queryPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  const timeoutPromise = new Promise<'__TIMEOUT__'>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve('__TIMEOUT__');
+    }, timeoutMs);
+    timer.unref?.();
+  });
+
+  try {
+    const outcome = await Promise.race([
+      queryPromise.then(() => '__OK__' as const),
+      timeoutPromise,
+    ]);
+    if (outcome === '__TIMEOUT__' || timedOut) {
+      return { connected: false, reason: 'timeout' };
+    }
+    return { connected: true, latencyMs: Math.max(0, Date.now() - startedAt) };
+  } catch {
+    return { connected: false, reason: 'query_error' };
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }
 }
 
 function parseAllowedOrigins(cfg: AppConfig): Set<string> {
@@ -106,12 +151,38 @@ export function createApp(deps: AppDeps): Express {
   app.locals.ingestionQueue = queue;
   app.locals.evalService = evalService;
 
-  app.get('/health', (_req, res) => {
-    res.json({
-      status: 'ok',
+  const healthDbTimeoutMs = deps.healthDbTimeoutMs ?? DEFAULT_HEALTH_DB_TIMEOUT_MS;
+
+  app.get('/health', async (_req, res) => {
+    const probe = await probeDatabaseHealth(deps.pool, healthDbTimeoutMs);
+    const basePayload = {
       embedding_model: deps.embedder.modelId,
       llm_model: deps.llm.modelId,
       queue: queue.getStats(),
+    };
+
+    if (!probe.connected) {
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          event: 'health_db_probe_failed',
+          reason: probe.reason,
+        }),
+      );
+      res.status(503).json({
+        status: 'degraded',
+        database: 'disconnected',
+        db_latency_ms: null,
+        ...basePayload,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      status: 'ok',
+      database: 'connected',
+      db_latency_ms: probe.latencyMs,
+      ...basePayload,
     });
   });
 
