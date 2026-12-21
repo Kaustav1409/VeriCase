@@ -1,6 +1,3 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import type { Pool } from 'pg';
@@ -8,8 +5,14 @@ import { z } from 'zod';
 import type { CaseRepository } from '../cases/repository.js';
 import type { AppConfig } from '../config.js';
 import type { IngestionQueue } from '../ingestion/queue.js';
-import { safeUnlinkStoredFile } from '../ingestion/storage.js';
 import { sanitizeFilename, validateUploadedFile } from '../ingestion/validator.js';
+import {
+  buildCaseStorageKey,
+  computeSha256Hex,
+  isStorageKeyOwnedByCase,
+  LocalEvidenceStorage,
+  type EvidenceStorage,
+} from '../storage/index.js';
 import type { DocumentRepository } from './repository.js';
 
 export { sanitizeFilename };
@@ -22,8 +25,10 @@ export function createDocumentsRouter(deps: {
   docRepo: DocumentRepository;
   queue: IngestionQueue;
   cfg: AppConfig;
+  storage?: EvidenceStorage;
 }): Router {
   const router = Router({ mergeParams: true });
+  const storage = deps.storage ?? new LocalEvidenceStorage(deps.cfg.uploadsDir);
   const maxFileSizeBytes = deps.cfg.maxFileSizeMb * 1024 * 1024;
   const maxCaseSizeBytes = deps.cfg.maxCaseSizeMb * 1024 * 1024;
 
@@ -105,7 +110,6 @@ export function createDocumentsRouter(deps: {
         return;
       }
 
-      await fs.mkdir(deps.cfg.uploadsDir, { recursive: true });
       const results: Array<{
         document_id?: string;
         filename: string;
@@ -132,10 +136,10 @@ export function createDocumentsRouter(deps: {
           continue;
         }
 
-        const storedName = `${crypto.randomUUID()}${validation.extension}`;
-        const destPath = path.join(deps.cfg.uploadsDir, storedName);
+        const storedName = buildCaseStorageKey(caseId, validation.extension);
+        const contentSha256 = computeSha256Hex(file.buffer);
 
-        // Enforce 50 MB per-case storage quota transactionally before persisting to disk
+        // Enforce 50 MB per-case storage quota transactionally before persisting bytes
         const quotaRes = await deps.docRepo.createWithinCaseQuota(
           deps.pool,
           {
@@ -144,6 +148,8 @@ export function createDocumentsRouter(deps: {
             storedName,
             mimeType: validation.canonicalMime,
             sizeBytes: file.size,
+            contentSha256,
+            storageProvider: storage.providerName,
           },
           maxCaseSizeBytes,
         );
@@ -159,7 +165,7 @@ export function createDocumentsRouter(deps: {
         }
 
         try {
-          await fs.writeFile(destPath, file.buffer);
+          await storage.putObject(storedName, file.buffer, validation.canonicalMime);
         } catch {
           await deps.docRepo.delete(caseId, quotaRes.document.document_id);
           results.push({
@@ -174,8 +180,9 @@ export function createDocumentsRouter(deps: {
         deps.queue.enqueue({
           caseId,
           documentId: quotaRes.document.document_id,
-          filePath: destPath,
+          storageKey: storedName,
           filename: validation.safeFilename,
+          expectedSha256: contentSha256,
         });
 
         results.push({
@@ -226,13 +233,27 @@ export function createDocumentsRouter(deps: {
         return;
       }
 
-      const filePath = path.join(deps.cfg.uploadsDir, doc.stored_name);
-      try {
-        await fs.access(filePath);
-      } catch {
+      if (!isStorageKeyOwnedByCase(doc.stored_name, caseId)) {
         res.status(404).json({
           error_id: 'ERR-03',
           message: 'Stored source file is no longer available. Please delete and re-upload.',
+        });
+        return;
+      }
+
+      const storedBytes = await storage.getObject(doc.stored_name).catch(() => null);
+      if (!storedBytes) {
+        res.status(404).json({
+          error_id: 'ERR-03',
+          message: 'Stored source file is no longer available. Please delete and re-upload.',
+        });
+        return;
+      }
+
+      if (doc.content_sha256 && computeSha256Hex(storedBytes) !== doc.content_sha256) {
+        res.status(422).json({
+          error_id: 'ERR-03',
+          message: 'Stored source file failed integrity verification. Please delete and re-upload.',
         });
         return;
       }
@@ -249,8 +270,9 @@ export function createDocumentsRouter(deps: {
       deps.queue.enqueue({
         caseId,
         documentId: resetDoc.document_id,
-        filePath,
+        storageKey: resetDoc.stored_name,
         filename: resetDoc.filename,
+        expectedSha256: resetDoc.content_sha256 ?? null,
       });
 
       res.status(202).json({
@@ -275,22 +297,22 @@ export function createDocumentsRouter(deps: {
         return;
       }
 
-      // Clean up stored UUID file on disk safely; report real unlink failures explicitly (ERR-12)
-      const unlinkRes = await safeUnlinkStoredFile(deps.cfg.uploadsDir, deleted.stored_name);
-      if (!unlinkRes.ok) {
+      // Clean up stored object safely; report real deletion failures explicitly (ERR-12)
+      const deleteRes = await storage.deleteObject(deleted.stored_name);
+      if (!deleteRes.ok) {
         console.error(
           JSON.stringify({
             level: 'error',
             error_id: 'ERR-12',
             case_id: caseId,
             document_id: docId,
-            reason: unlinkRes.reason,
+            reason: deleteRes.reason,
           }),
         );
         res.status(500).json({
           error_id: 'ERR-12',
           message:
-            'Document was removed from search, but its stored file could not be deleted from disk.',
+            'Document was removed from search, but its stored file could not be deleted from storage.',
           document_id: docId,
           database_deleted: true,
         });

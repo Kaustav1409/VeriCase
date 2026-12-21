@@ -11,6 +11,8 @@ export interface DocumentRecord {
   stored_name: string;
   mime_type: string;
   size_bytes: number;
+  content_sha256?: string | null;
+  storage_provider?: string;
   status: DocumentStatus;
   error_message: string | null;
   page_count: number | null;
@@ -25,6 +27,8 @@ export interface CreateDocumentInput {
   storedName: string;
   mimeType: string;
   sizeBytes: number;
+  contentSha256?: string | null;
+  storageProvider?: string;
 }
 
 export type QuotaCreateResult =
@@ -37,8 +41,8 @@ export class DocumentRepository {
   async create(input: CreateDocumentInput): Promise<DocumentRecord> {
     const documentId = crypto.randomUUID();
     const res = await this.db.query<DocumentRecord>(
-      `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED')
+      `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, content_sha256, storage_provider, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'QUEUED')
        RETURNING *`,
       [
         documentId,
@@ -47,6 +51,8 @@ export class DocumentRepository {
         input.storedName,
         input.mimeType,
         input.sizeBytes,
+        input.contentSha256 ?? null,
+        input.storageProvider ?? 'local',
       ],
     );
     return res.rows[0];
@@ -80,8 +86,8 @@ export class DocumentRepository {
 
       const documentId = crypto.randomUUID();
       const insRes = await client.query<DocumentRecord>(
-        `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, status)
-         VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED')
+        `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, content_sha256, storage_provider, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'QUEUED')
          RETURNING *`,
         [
           documentId,
@@ -90,6 +96,8 @@ export class DocumentRepository {
           input.storedName,
           input.mimeType,
           input.sizeBytes,
+          input.contentSha256 ?? null,
+          input.storageProvider ?? 'local',
         ],
       );
       return { ok: true, document: insRes.rows[0] };
