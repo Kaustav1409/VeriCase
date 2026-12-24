@@ -56,17 +56,27 @@ function parseJsonColumn<T>(raw: T | string): T {
 export class EvalRepository {
   constructor(private readonly pool: Pool) {}
 
+  private assertOwnerUserId(ownerUserId: string): string {
+    const trimmed = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!trimmed) {
+      throw new Error('Owner user identity is required for evaluation repository operations.');
+    }
+    return trimmed;
+  }
+
   async saveRun(
     runId: string,
     summary: EvalRunSummary,
     results: readonly EvalQuestionOutcome[],
+    ownerUserId: string,
   ): Promise<EvalRunDetail> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const createdAt = await withTransaction(this.pool, async (client) => {
       const runRes = await client.query<{ created_at: string }>(
-        `INSERT INTO eval_runs (run_id, summary_json)
-         VALUES ($1, $2::jsonb)
+        `INSERT INTO eval_runs (run_id, summary_json, owner_user_id)
+         VALUES ($1, $2::jsonb, $3)
          RETURNING created_at`,
-        [runId, JSON.stringify(summary)],
+        [runId, JSON.stringify(summary), owner],
       );
 
       for (const r of results) {
@@ -97,14 +107,16 @@ export class EvalRepository {
     };
   }
 
-  async listRuns(limit = 20): Promise<EvalRunListItem[]> {
+  async listRunsByOwner(ownerUserId: string, limit = 20): Promise<EvalRunListItem[]> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
     const res = await this.pool.query<EvalRunRow>(
       `SELECT run_id, created_at, summary_json
        FROM eval_runs
+       WHERE owner_user_id = $1
        ORDER BY created_at DESC, run_id DESC
-       LIMIT $1`,
-      [safeLimit],
+       LIMIT $2`,
+      [owner, safeLimit],
     );
 
     return res.rows.map((row) => ({
@@ -114,12 +126,13 @@ export class EvalRepository {
     }));
   }
 
-  async getRunById(runId: string): Promise<EvalRunDetail | null> {
+  async getOwnedRunById(runId: string, ownerUserId: string): Promise<EvalRunDetail | null> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const runRes = await this.pool.query<EvalRunRow>(
       `SELECT run_id, created_at, summary_json
        FROM eval_runs
-       WHERE run_id = $1`,
-      [runId],
+       WHERE run_id = $1 AND owner_user_id = $2`,
+      [runId, owner],
     );
     const runRow = runRes.rows[0];
     if (!runRow) {

@@ -58,6 +58,7 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CaseRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Inline Case Rename state (PATCH /cases/:id)
   const [renamingCaseId, setRenamingCaseId] = useState<string | null>(null);
@@ -285,6 +286,16 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
 
   const totalIndexedDocs = cases.reduce((acc, c) => acc + (c.indexed_count ?? 0), 0);
   const totalUploadedDocs = cases.reduce((acc, c) => acc + (c.document_count ?? 0), 0);
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredCases = normalizedSearch
+    ? cases.filter(
+        (c) =>
+          c.title.toLowerCase().includes(normalizedSearch) ||
+          c.case_id.toLowerCase().includes(normalizedSearch) ||
+          c.description.toLowerCase().includes(normalizedSearch),
+      )
+    : cases;
 
   return (
     <div className="relative flex min-h-screen flex-col forensic-backdrop">
@@ -671,18 +682,45 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
                 Classified Case Archive
               </p>
               <h2 className="mt-1 font-display text-2xl font-bold uppercase tracking-wide text-ivory">
-                Investigation Case Workspaces
+                My Investigation Cases
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="razor-btn cyber-cut-sm inline-flex items-center gap-2 border border-crimson-500/60 bg-obsidian-800/90 px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.14em] text-ivory hover:bg-crimson-600 focus:outline-none focus:ring-2 focus:ring-crimson-400"
-            >
-              <FolderPlus className="h-4 w-4 text-crimson-400" aria-hidden="true" />
-              New Case
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search by Case Name or Case ID..."
+                  aria-label="Search cases by name or ID"
+                  className="w-64 rounded-lg border border-ash-600/80 bg-obsidian-850 py-2 pl-8 pr-7 text-xs text-white placeholder:text-muted focus:border-crimson-500 focus:outline-none focus:ring-2 focus:ring-crimson-500/40"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear case search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ivory"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="razor-btn cyber-cut-sm inline-flex items-center gap-2 border border-crimson-500/60 bg-obsidian-800/90 px-4 py-2 font-display text-xs font-bold uppercase tracking-[0.14em] text-ivory hover:bg-crimson-600 focus:outline-none focus:ring-2 focus:ring-crimson-400"
+              >
+                <FolderPlus className="h-4 w-4 text-crimson-400" aria-hidden="true" />
+                New Case
+              </button>
+            </div>
           </div>
 
           {error && (
@@ -745,9 +783,25 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
                 </button>
               </div>
             </div>
+          ) : filteredCases.length === 0 ? (
+            <div className="mt-6 rounded-xl border border-ash-700 bg-obsidian-900/85 p-8 text-center">
+              <p className="font-display text-base font-bold uppercase tracking-wider text-ivory">
+                No matching cases
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                No cases in your archive matched &ldquo;{searchQuery.trim()}&rdquo;.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-4 rounded-lg border border-ash-600 bg-obsidian-800 px-3 py-1.5 text-xs font-semibold text-ivory hover:border-crimson-500/70"
+              >
+                Clear Search
+              </button>
+            </div>
           ) : (
             <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {cases.map((c) => {
+              {filteredCases.map((c) => {
                 const docCount = c.document_count ?? 0;
                 const idxCount = c.indexed_count ?? 0;
                 const isReady = docCount > 0 && idxCount === docCount;
@@ -765,9 +819,12 @@ export function CasesDashboard({ onOpenCase, onOpenEval }: CasesDashboardProps) 
 
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded border border-ash-700 bg-obsidian-950/90 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-muted">
-                          <FolderOpen className="h-3 w-3 text-crimson-400" aria-hidden="true" />
-                          ID {c.case_id.slice(0, 8)}
+                        <span
+                          title={c.case_id}
+                          className="inline-flex max-w-[180px] items-center gap-1.5 truncate rounded border border-ash-700 bg-obsidian-950/90 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-muted select-all"
+                        >
+                          <FolderOpen className="h-3 w-3 shrink-0 text-crimson-400" aria-hidden="true" />
+                          <span className="truncate">{c.case_id}</span>
                         </span>
 
                         <div className="flex items-center gap-1.5">

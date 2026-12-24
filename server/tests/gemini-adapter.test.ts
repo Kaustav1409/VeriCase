@@ -6,6 +6,7 @@ import {
   DEFAULT_LLM_TRANSIENT_RETRY_DELAY_MS,
 } from '../src/answering/service.js';
 import { loadConfig } from '../src/config.js';
+import type { CaseRepository } from '../src/cases/repository.js';
 import type { DocumentRepository } from '../src/documents/repository.js';
 import {
   buildUserPrompt,
@@ -247,8 +248,19 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
       candidateCount: 1,
     }));
 
+    const caseRepo = {
+      findOwnedById: vi.fn(async () => ({
+        case_id: caseId,
+        owner_user_id: 'user-test',
+        title: 'Test Case',
+        description: '',
+        created_at: '2026-12-23T00:00:00.000Z',
+        updated_at: '2026-12-23T00:00:00.000Z',
+      })),
+    } as unknown as CaseRepository;
+
     const docRepo = {
-      listByCase: vi.fn(async () => [{ document_id: docId, status: 'INDEXED' }]),
+      listOwnedByCase: vi.fn(async () => [{ document_id: docId, status: 'INDEXED' }]),
     } as unknown as DocumentRepository;
 
     const retrieval = {
@@ -262,7 +274,7 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
 
     const cfg = loadConfig({ NODE_ENV: 'test', EMBEDDING_DIM: '64' });
     // Use 0ms retry delay in unit tests for deterministic speed
-    const service = new AnsweringService(docRepo, retrieval, llm, cfg, 0);
+    const service = new AnsweringService(caseRepo, docRepo, retrieval, llm, cfg, 0);
     return { service, caseId, retrieveSpy };
   }
 
@@ -291,7 +303,7 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
 
     try {
       const { service, caseId, retrieveSpy } = makeAnsweringHarness(generateSpy);
-      const res = await service.ask(caseId, 'When did Badge #4418 enter?');
+      const res = await service.ask(caseId, 'When did Badge #4418 enter?', 'user-test');
 
       expect(res.status).toBe('ANSWERED');
       expect(res.citations).toHaveLength(1);
@@ -330,7 +342,7 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
         .fn()
         .mockRejectedValue(Object.assign(new Error('Service unavailable'), { status: 503 }));
       const h503 = makeAnsweringHarness(spy503);
-      await expect(h503.service.ask(h503.caseId, 'Question?')).rejects.toMatchObject({
+      await expect(h503.service.ask(h503.caseId, 'Question?', 'user-test')).rejects.toMatchObject({
         statusCode: 503,
         errorId: 'ERR-07',
         message: 'AI response service is temporarily unavailable. Please try again shortly.',
@@ -350,7 +362,7 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
       for (const nonRetryErr of nonRetryableErrors) {
         const spy = vi.fn().mockRejectedValueOnce(nonRetryErr);
         const h = makeAnsweringHarness(spy);
-        await expect(h.service.ask(h.caseId, 'Question?')).rejects.toMatchObject({
+        await expect(h.service.ask(h.caseId, 'Question?', 'user-test')).rejects.toMatchObject({
           statusCode: 503,
           errorId: 'ERR-07',
         });
@@ -360,7 +372,7 @@ describe('Step 8 B3 — ERR-07 Sanitized Classification & Bounded Transient Retr
       // SyntaxError -> 502 ERR-08, 1 attempt only
       const spySyntax = vi.fn().mockRejectedValueOnce(new SyntaxError('Unexpected token'));
       const hSyntax = makeAnsweringHarness(spySyntax);
-      await expect(hSyntax.service.ask(hSyntax.caseId, 'Question?')).rejects.toMatchObject({
+      await expect(hSyntax.service.ask(hSyntax.caseId, 'Question?', 'user-test')).rejects.toMatchObject({
         statusCode: 502,
         errorId: 'ERR-08',
       });
@@ -385,7 +397,7 @@ describe('Step 8 C Follow-Up — Rule 5 Abstention Classification (Offline)', ()
     const docBadge = 'doc-badge';
 
     const docRepo = {
-      listByCase: vi.fn(async () => [
+      listOwnedByCase: vi.fn(async () => [
         { document_id: docWitness, status: 'INDEXED' },
         { document_id: docBadge, status: 'INDEXED' },
       ]),
@@ -492,28 +504,39 @@ describe('Step 8 C Follow-Up — Rule 5 Abstention Classification (Offline)', ()
       generateGroundedAnswer: generateSpy as unknown as LlmProvider['generateGroundedAnswer'],
     };
 
+    const caseRepo = {
+      findOwnedById: vi.fn(async () => ({
+        case_id: caseId,
+        owner_user_id: 'user-test',
+        title: 'Test Case',
+        description: '',
+        created_at: '2026-12-23T00:00:00.000Z',
+        updated_at: '2026-12-23T00:00:00.000Z',
+      })),
+    } as unknown as CaseRepository;
+
     const cfg = loadConfig({ NODE_ENV: 'test', EMBEDDING_DIM: '64' });
-    const service = new AnsweringService(docRepo, retrieval, llm, cfg, 0);
+    const service = new AnsweringService(caseRepo, docRepo, retrieval, llm, cfg, 0);
 
     // 1. Explicitly unrecorded license plate -> ABSTAINED
-    const rPlate = await service.ask(caseId, 'What was the license plate number in the parking lot?');
+    const rPlate = await service.ask(caseId, 'What was the license plate number in the parking lot?', 'user-test');
     expect(rPlate.status).toBe('ABSTAINED');
     expect(rPlate.citations).toEqual([]);
     expect(rPlate.excerpts).toEqual([]);
 
     // 2. Missing requested fact -> ABSTAINED
-    const rMissing = await service.ask(caseId, 'Which country won the 2022 FIFA World Cup?');
+    const rMissing = await service.ask(caseId, 'Which country won the 2022 FIFA World Cup?', 'user-test');
     expect(rMissing.status).toBe('ABSTAINED');
     expect(rMissing.citations).toEqual([]);
 
     // 3. Supported factual question -> ANSWERED
-    const rSupported = await service.ask(caseId, 'At what time did Badge #4418 enter the East Lab?');
+    const rSupported = await service.ask(caseId, 'At what time did Badge #4418 enter the East Lab?', 'user-test');
     expect(rSupported.status).toBe('ANSWERED');
     expect(rSupported.citations).toHaveLength(1);
     expect(rSupported.citations[0].filename).toBe('badge_access.log');
 
     // 4. Conflicting evidence -> CONFLICTING
-    const rConflict = await service.ask(caseId, 'When did Marcus Vance leave?');
+    const rConflict = await service.ask(caseId, 'When did Marcus Vance leave?', 'user-test');
     expect(rConflict.status).toBe('CONFLICTING');
     expect(rConflict.citations).toHaveLength(2);
     expect(rConflict.citations.map((c) => c.filename)).toEqual([

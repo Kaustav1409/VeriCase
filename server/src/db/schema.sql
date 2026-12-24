@@ -1,12 +1,38 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
+CREATE TABLE IF NOT EXISTS users (
+  user_id UUID PRIMARY KEY,
+  display_name VARCHAR(120) NOT NULL,
+  email VARCHAR(320) NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  status VARCHAR(24) NOT NULL DEFAULT 'ACTIVE',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id UUID PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  last_used_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+
 CREATE TABLE IF NOT EXISTS cases (
   case_id UUID PRIMARY KEY,
+  owner_user_id UUID REFERENCES users(user_id) ON DELETE CASCADE,
   title VARCHAR(120) NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_cases_owner_user_id ON cases(owner_user_id);
 
 CREATE TABLE IF NOT EXISTS documents (
   document_id UUID PRIMARY KEY,
@@ -51,9 +77,12 @@ CREATE INDEX IF NOT EXISTS idx_segments_embedding_hnsw
 
 CREATE TABLE IF NOT EXISTS eval_runs (
   run_id UUID PRIMARY KEY,
+  owner_user_id UUID REFERENCES users(user_id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   summary_json JSONB NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_eval_runs_owner_user_id ON eval_runs(owner_user_id);
 
 CREATE TABLE IF NOT EXISTS eval_results (
   run_id UUID NOT NULL REFERENCES eval_runs(run_id) ON DELETE CASCADE,

@@ -1,12 +1,16 @@
+import { clearAuthToken, getAuthToken } from '../auth/tokenStorage';
 import type {
   ApiErrorPayload,
   AskResponse,
+  AuthMeResponse,
+  AuthResponse,
   CaseRecord,
   DocumentRecord,
   EvalRunDetail,
   EvalRunListItem,
   HealthResponse,
   LoadSampleResponse,
+  LogoutResponse,
   UploadFileResult,
 } from './types';
 
@@ -24,10 +28,34 @@ export class ApiClientError extends Error {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '/api';
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+type UnauthorizedListener = (message: string) => void;
+let unauthorizedListener: UnauthorizedListener | null = null;
+
+export function setUnauthorizedHandler(listener: UnauthorizedListener | null): void {
+  unauthorizedListener = listener;
+}
+
+interface RequestOptions extends RequestInit {
+  /** Whether to attach the Bearer token when present. Defaults to true for operational endpoints. */
+  auth?: boolean;
+  /** Whether a 401 should trigger the global session-expired handler. Defaults to true when auth=true. */
+  notifyUnauthorized?: boolean;
+}
+
+async function requestJson<T>(path: string, options?: RequestOptions): Promise<T> {
+  const { auth = true, notifyUnauthorized = auth, ...init } = options ?? {};
+
+  const headers = new Headers(init.headers);
+  if (auth) {
+    const token = getAuthToken();
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+  }
+
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, init);
+    res = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch {
     throw new ApiClientError(
       0,
@@ -45,10 +73,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const payload = data as Partial<ApiErrorPayload> | null;
+    const message = payload?.message ?? `Request failed (${res.status}). Please try again.`;
+    if (res.status === 401 && notifyUnauthorized) {
+      clearAuthToken();
+      unauthorizedListener?.(message);
+    }
     throw new ApiClientError(
       res.status,
       payload?.error_id ?? 'ERR-HTTP',
-      payload?.message ?? `Request failed (${res.status}). Please try again.`,
+      message,
       payload?.results,
     );
   }
@@ -58,7 +91,46 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getHealth(): Promise<HealthResponse> {
-    return requestJson<HealthResponse>('/health');
+    return requestJson<HealthResponse>('/health', { auth: false, notifyUnauthorized: false });
+  },
+
+  register(displayName: string, email: string, password: string): Promise<AuthResponse> {
+    return requestJson<AuthResponse>('/auth/register', {
+      method: 'POST',
+      auth: false,
+      notifyUnauthorized: false,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        display_name: displayName,
+        email,
+        password,
+      }),
+    });
+  },
+
+  login(email: string, password: string): Promise<AuthResponse> {
+    return requestJson<AuthResponse>('/auth/login', {
+      method: 'POST',
+      auth: false,
+      notifyUnauthorized: false,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  logout(): Promise<LogoutResponse> {
+    return requestJson<LogoutResponse>('/auth/logout', {
+      method: 'POST',
+      auth: true,
+      notifyUnauthorized: false,
+    });
+  },
+
+  getMe(): Promise<AuthMeResponse> {
+    return requestJson<AuthMeResponse>('/auth/me', {
+      auth: true,
+      notifyUnauthorized: false,
+    });
   },
 
   async listCases(): Promise<CaseRecord[]> {

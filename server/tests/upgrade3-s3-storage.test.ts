@@ -20,6 +20,7 @@ import {
   S3EvidenceStorage,
   type S3ClientLike,
 } from '../src/storage/index.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 function createMockS3Client(options?: { failDeletePrefix?: () => string | null }) {
   const objects = new Map<string, { body: Buffer; contentType?: string }>();
@@ -165,9 +166,17 @@ function createInMemoryDb() {
       docs.set(row.document_id, row);
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const rows = d && d.case_id === String(params[0]) ? [d] : [];
+      return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
+    }
+    if (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')) {
+      const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
     if (sql.startsWith("UPDATE documents SET status = 'QUEUED', error_message = NULL WHERE case_id = $1 AND document_id = $2 AND status = 'FAILED'")) {
@@ -217,6 +226,10 @@ function createInMemoryDb() {
         .map((d) => ({ stored_name: d.stored_name }));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
+    if (sql.startsWith('SELECT case_id FROM cases WHERE case_id = $1')) {
+      const c = cases.get(String(params[0]));
+      return { rows: (c ? [{ case_id: c.case_id }] : []) as unknown as T[], rowCount: c ? 1 : 0 } as QueryResult<T>;
+    }
     if (sql.startsWith('DELETE FROM cases WHERE case_id = $1')) {
       const id = String(params[0]);
       const existed = cases.delete(id);
@@ -224,7 +237,10 @@ function createInMemoryDb() {
       for (const [segId, s] of segs) if (s.case_id === id) segs.delete(segId);
       return { rows: [], rowCount: existed ? 1 : 0 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name')) {
+    if (
+      sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name') ||
+      sql.startsWith('DELETE FROM documents d USING cases c')
+    ) {
       const d = docs.get(String(params[1]));
       if (!d || d.case_id !== String(params[0])) return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
       docs.delete(d.document_id);
@@ -379,6 +395,7 @@ describe('Upgrade 3 Phase 3A — S3EvidenceStorage (Mocked S3 / R2 Offline Tests
       llm: new MockLlmProvider(),
       storage,
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 

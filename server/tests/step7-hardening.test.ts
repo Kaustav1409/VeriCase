@@ -12,6 +12,7 @@ import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
 import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { safeUnlinkStoredFile } from '../src/ingestion/storage.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 interface StoredCase {
   case_id: string;
@@ -116,6 +117,10 @@ function createHardeningInMemoryPool() {
       cases.set(id, updated);
       return { rows: [updated as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
+    if (sql.startsWith('SELECT case_id FROM cases WHERE case_id = $1')) {
+      const c = cases.get(String(params[0]));
+      return { rows: (c ? [{ case_id: c.case_id }] : []) as unknown as T[], rowCount: c ? 1 : 0 } as QueryResult<T>;
+    }
     if (sql.startsWith('DELETE FROM cases WHERE case_id = $1')) {
       const id = String(params[0]);
       const existed = cases.delete(id);
@@ -187,12 +192,19 @@ function createHardeningInMemoryPool() {
       docs.set(row.document_id, row);
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const rows = d && d.case_id === String(params[0]) ? [d] : [];
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
@@ -216,7 +228,10 @@ function createHardeningInMemoryPool() {
       }
       return { rows: [], rowCount: d ? 1 : 0 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name')) {
+    if (
+      sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name') ||
+      sql.startsWith('DELETE FROM documents d USING cases c')
+    ) {
       const d = docs.get(String(params[1]));
       if (!d || d.case_id !== String(params[0])) {
         return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
@@ -342,6 +357,7 @@ describe('Step 7.4 — FR-01 PATCH /cases/:id', () => {
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const created = await request(app)
@@ -404,6 +420,7 @@ describe('Step 7.4 — Safe DELETE /cases/:id Cleanup, Queue Cancel & ERR-12', (
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -479,6 +496,7 @@ describe('Step 7.4 — TS-12 Adversarial Cross-Case Isolation', () => {
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -555,6 +573,7 @@ describe('Step 7.4 — TS-13 Security, Validation, Secret Redaction & CORS_ORIGI
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -612,6 +631,7 @@ describe('Step 7.4 — TS-13 Security, Validation, Secret Redaction & CORS_ORIGI
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const errRes = await request(leakyApp).get('/cases');
     expect(errRes.status).toBe(500);
@@ -683,6 +703,7 @@ describe('Step 7.5 — M-01 Concurrent Upload/Delete Serialization & L-01 Queue 
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -766,6 +787,7 @@ describe('Step 7.5 — M-01 Concurrent Upload/Delete Serialization & L-01 Queue 
       cfg,
       embedder: blockingEmbedder,
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -824,6 +846,7 @@ describe('Step 7.5 — M-01 Concurrent Upload/Delete Serialization & L-01 Queue 
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 

@@ -199,41 +199,52 @@ export function CaseWorkspace({ caseId, onBackToCases, onOpenEval }: CaseWorkspa
       {/* Investigation Mode Sub-Navigation Bar */}
       <nav
         aria-label="Case Investigation Views"
-        className="relative z-20 flex items-center gap-1 overflow-x-auto border-b border-ash-700 bg-obsidian-900/90 px-4 backdrop-blur-md"
+        className="relative z-20 flex items-center justify-between gap-3 overflow-x-auto border-b border-ash-700 bg-obsidian-900/90 px-4 backdrop-blur-md"
       >
-        {WORKSPACE_TABS.map(({ id, label, Icon }) => {
-          const isActive = activeView === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setActiveView(id)}
-              aria-current={isActive ? 'page' : undefined}
-              className={`relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-crimson-500 ${
-                isActive ? 'text-ivory' : 'text-muted hover:text-ink'
-              }`}
-            >
-              <Icon
-                className={`h-3.5 w-3.5 ${isActive ? 'text-crimson-400' : 'text-muted'}`}
-                aria-hidden="true"
-              />
-              <span>{label}</span>
-              {id === 'evidence' && (
-                <span className="rounded bg-obsidian-950 px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                  {docs.documents.length}
-                </span>
-              )}
-              {id === 'findings' && turns.length > 0 && (
-                <span className="rounded bg-crimson-950 px-1.5 py-0.5 font-mono text-[10px] text-crimson-400">
-                  {turns.length}
-                </span>
-              )}
-              {isActive && (
-                <span className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-crimson-500" />
-              )}
-            </button>
-          );
-        })}
+        <div className="flex items-center gap-1">
+          {WORKSPACE_TABS.map(({ id, label, Icon }) => {
+            const isActive = activeView === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveView(id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-crimson-500 ${
+                  isActive ? 'text-ivory' : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Icon
+                  className={`h-3.5 w-3.5 ${isActive ? 'text-crimson-400' : 'text-muted'}`}
+                  aria-hidden="true"
+                />
+                <span>{label}</span>
+                {id === 'evidence' && (
+                  <span className="rounded bg-obsidian-950 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                    {docs.documents.length}
+                  </span>
+                )}
+                {id === 'findings' && turns.length > 0 && (
+                  <span className="rounded bg-crimson-950 px-1.5 py-0.5 font-mono text-[10px] text-crimson-400">
+                    {turns.length}
+                  </span>
+                )}
+                {isActive && (
+                  <span className="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-crimson-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <span
+          data-testid="workspace-case-id"
+          title={caseId}
+          className="hidden shrink-0 items-center gap-1.5 rounded border border-ash-700/80 bg-obsidian-950/90 px-2.5 py-1 font-mono text-[10px] text-muted select-all md:inline-flex"
+        >
+          <span className="uppercase tracking-wider text-crimson-400">Case ID</span>
+          <span className="text-ink">{caseId}</span>
+        </span>
       </nav>
 
       {/* Secondary Views (Briefing / Evidence / Board / Timeline / Findings) */}

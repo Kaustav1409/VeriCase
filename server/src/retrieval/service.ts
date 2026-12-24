@@ -14,16 +14,24 @@ export class HybridRetrievalService {
     private readonly cfg: AppConfig,
   ) {}
 
-  async retrieve(caseId: string, question: string): Promise<HybridRetrievalResult> {
+  async retrieve(
+    caseId: string,
+    question: string,
+    ownerUserId: string,
+  ): Promise<HybridRetrievalResult> {
+    const owner = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!owner) {
+      throw new Error('Owner user identity is required for hybrid retrieval.');
+    }
     const candidateK = Math.max(this.cfg.retrievalTopK * 2, 20);
     const ftsQuery = buildFtsQuery(question);
 
     const queryVector = await this.embedder.embedQuery(question);
 
     const [vectorCandidates, ftsCandidates] = await Promise.all([
-      this.repo.searchByVector(caseId, queryVector, candidateK),
+      this.repo.searchByVector(caseId, queryVector, candidateK, owner),
       ftsQuery
-        ? this.repo.searchByFullText(caseId, ftsQuery, candidateK)
+        ? this.repo.searchByFullText(caseId, ftsQuery, candidateK, owner)
         : Promise.resolve([]),
     ]);
 

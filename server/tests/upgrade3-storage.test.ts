@@ -23,6 +23,7 @@ import {
   type EvidenceStorage,
 } from '../src/storage/index.js';
 import { buildTestPdf } from './pdf-fixture.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 interface StoredDoc {
   document_id: string;
@@ -66,10 +67,14 @@ function createStorageTestPool() {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.startsWith('SELECT pg_advisory_xact_lock')) {
       return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT case_id, title, description, created_at, updated_at FROM cases WHERE title = $1')) {
-      const target = String(params[0]);
+    if (sql.startsWith('SELECT case_id, owner_user_id, title, description, created_at, updated_at FROM cases WHERE owner_user_id = $1 AND title = $2')) {
+      const target = String(params[1]);
       const found = [...cases.values()].find((c) => c.title === target);
       return { rows: (found ? [found] : []) as unknown as T[], rowCount: found ? 1 : 0 } as QueryResult<T>;
+    }
+    if (sql.startsWith('SELECT case_id FROM cases WHERE case_id = $1')) {
+      const c = cases.get(String(params[0]));
+      return { rows: (c ? [{ case_id: c.case_id }] : []) as unknown as T[], rowCount: c ? 1 : 0 } as QueryResult<T>;
     }
     if (sql.startsWith('INSERT INTO cases')) {
       const now = new Date().toISOString();
@@ -141,12 +146,19 @@ function createStorageTestPool() {
       docs.set(row.document_id, row);
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const rows = d && d.case_id === String(params[0]) ? [d] : [];
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
@@ -212,7 +224,10 @@ function createStorageTestPool() {
       segs.set(s.segment_id, s);
       return { rows: [], rowCount: 1 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name')) {
+    if (
+      sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name') ||
+      sql.startsWith('DELETE FROM documents d USING cases c')
+    ) {
       const d = docs.get(String(params[1]));
       if (!d || d.case_id !== String(params[0])) {
         return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
@@ -374,6 +389,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
       embedder: flakyEmbedder,
       llm: new MockLlmProvider(),
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -466,6 +482,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
       llm: new MockLlmProvider(),
       storage: failingPutStorage,
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const docsBeforeFail = db.docs.size;
@@ -502,6 +519,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
       llm: new MockLlmProvider(),
       storage,
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -622,6 +640,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
       llm: new MockLlmProvider(),
       storage,
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -694,6 +713,7 @@ describe('Upgrade 3 Phase 2 — Storage Keys, LocalEvidenceStorage & Buffer Extr
       llm: new MockLlmProvider(),
       storage: flakyStorage,
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 

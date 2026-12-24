@@ -3,6 +3,13 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import type { Pool } from 'pg';
 import { createAskRouter } from './answering/routes.js';
 import { AnsweringService } from './answering/service.js';
+import {
+  AuthRepository,
+  createAuthRouter,
+  createRequireAuthMiddleware,
+  type AuthenticatedRequest,
+  type AuthUser,
+} from './auth/index.js';
 import { CaseRepository } from './cases/repository.js';
 import { createCasesRouter } from './cases/routes.js';
 import { SampleCaseLoader } from './cases/sample-loader.js';
@@ -37,6 +44,9 @@ export interface AppDeps {
   ingestionBackoffBaseMs?: number;
   healthDbTimeoutMs?: number;
   rateLimit?: AppRateLimitOverrides;
+  authNowFn?: () => number;
+  /** Test-only synthetic authenticated user for legacy single-user unit tests (forbidden outside NODE_ENV=test). */
+  testAuthUser?: AuthUser;
 }
 
 const DEFAULT_HEALTH_DB_TIMEOUT_MS = 5000;
@@ -130,7 +140,19 @@ export function createApp(deps: AppDeps): Express {
   );
   app.use(express.json({ limit: '1mb' }));
 
+  if (deps.testAuthUser && deps.cfg.nodeEnv !== 'test') {
+    throw new Error('testAuthUser is strictly forbidden outside NODE_ENV=test');
+  }
+
   const storage = deps.storage ?? createEvidenceStorage(deps.cfg);
+  const authRepo = new AuthRepository(deps.pool);
+  const requireAuth = createRequireAuthMiddleware(authRepo, { nowFn: deps.authNowFn });
+  const operationalAuth: express.RequestHandler = deps.testAuthUser
+    ? (req, _res, next) => {
+        (req as AuthenticatedRequest).authUser = deps.testAuthUser;
+        next();
+      }
+    : requireAuth;
   const caseRepo = new CaseRepository(deps.pool);
   const docRepo = new DocumentRepository(deps.pool);
   const retrievalRepo = new RetrievalRepository(deps.pool);
@@ -149,7 +171,7 @@ export function createApp(deps: AppDeps): Express {
     deps.cfg.uploadsDir,
     deps.cfg.ingestionConcurrency,
   );
-  const answering = new AnsweringService(docRepo, hybridRetrieval, deps.llm, deps.cfg);
+  const answering = new AnsweringService(caseRepo, docRepo, hybridRetrieval, deps.llm, deps.cfg);
   const sampleLoader = new SampleCaseLoader(deps.pool, caseRepo, docRepo, queue, deps.cfg, storage);
   const evalRepo = new EvalRepository(deps.pool);
   const evalService = new EvalService(
@@ -167,6 +189,7 @@ export function createApp(deps: AppDeps): Express {
 
   app.locals.ingestionQueue = queue;
   app.locals.evalService = evalService;
+  app.locals.requireAuth = requireAuth;
 
   const healthDbTimeoutMs = deps.healthDbTimeoutMs ?? DEFAULT_HEALTH_DB_TIMEOUT_MS;
 
@@ -203,8 +226,54 @@ export function createApp(deps: AppDeps): Express {
     });
   });
 
+  const rateLimitEnabled = deps.rateLimit?.enabled ?? deps.cfg.nodeEnv !== 'test';
+  const defaultUserOrIpKey = (req: Request) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    if (authUser?.user_id) {
+      return `user:${authUser.user_id}`;
+    }
+    return req.ip || req.socket?.remoteAddress || 'unknown';
+  };
+  const authRateLimiter = createFixedWindowRateLimiter({
+    maxRequests: deps.cfg.authRateLimitMax,
+    windowMs: deps.cfg.authRateLimitWindowMs,
+    maxEntries: deps.rateLimit?.maxEntries,
+    enabled: rateLimitEnabled,
+    nowFn: deps.rateLimit?.nowFn,
+    keyGenerator: deps.rateLimit?.keyGenerator,
+  });
+  const askRateLimiter = createFixedWindowRateLimiter({
+    maxRequests: deps.cfg.askRateLimitMax,
+    windowMs: deps.cfg.askRateLimitWindowMs,
+    maxEntries: deps.rateLimit?.maxEntries,
+    enabled: rateLimitEnabled,
+    nowFn: deps.rateLimit?.nowFn,
+    keyGenerator: deps.rateLimit?.keyGenerator ?? defaultUserOrIpKey,
+  });
+  const evalRunRateLimiter = createFixedWindowRateLimiter({
+    maxRequests: deps.cfg.evalRateLimitMax,
+    windowMs: deps.cfg.evalRateLimitWindowMs,
+    maxEntries: deps.rateLimit?.maxEntries,
+    enabled: rateLimitEnabled,
+    nowFn: deps.rateLimit?.nowFn,
+    keyGenerator: deps.rateLimit?.keyGenerator ?? defaultUserOrIpKey,
+  });
+
+  app.use(
+    '/auth',
+    createAuthRouter({
+      authRepo,
+      requireAuth,
+      sessionTtlHours: deps.cfg.sessionTtlHours,
+      authRateLimiter,
+      nowFn: deps.authNowFn,
+    }),
+  );
+
+  // All operational routes require verified authentication before rate-limiting or execution
   app.use(
     '/cases',
+    operationalAuth,
     createCasesRouter(caseRepo, sampleLoader, {
       pool: deps.pool,
       docRepo,
@@ -215,28 +284,16 @@ export function createApp(deps: AppDeps): Express {
   );
   app.use(
     '/cases/:id/documents',
+    operationalAuth,
     createDocumentsRouter({ pool: deps.pool, caseRepo, docRepo, queue, cfg: deps.cfg, storage }),
   );
-  const rateLimitEnabled = deps.rateLimit?.enabled ?? deps.cfg.nodeEnv !== 'test';
-  const askRateLimiter = createFixedWindowRateLimiter({
-    maxRequests: deps.cfg.askRateLimitMax,
-    windowMs: deps.cfg.askRateLimitWindowMs,
-    maxEntries: deps.rateLimit?.maxEntries,
-    enabled: rateLimitEnabled,
-    nowFn: deps.rateLimit?.nowFn,
-    keyGenerator: deps.rateLimit?.keyGenerator,
-  });
-  const evalRunRateLimiter = createFixedWindowRateLimiter({
-    maxRequests: deps.cfg.evalRateLimitMax,
-    windowMs: deps.cfg.evalRateLimitWindowMs,
-    maxEntries: deps.rateLimit?.maxEntries,
-    enabled: rateLimitEnabled,
-    nowFn: deps.rateLimit?.nowFn,
-    keyGenerator: deps.rateLimit?.keyGenerator,
-  });
-
-  app.use('/cases/:id/ask', askRateLimiter, createAskRouter({ caseRepo, answering }));
-  app.use('/eval', createEvalRouter(evalService, evalRunRateLimiter));
+  app.use(
+    '/cases/:id/ask',
+    operationalAuth,
+    askRateLimiter,
+    createAskRouter({ caseRepo, answering }),
+  );
+  app.use('/eval', operationalAuth, createEvalRouter(evalService, evalRunRateLimiter));
 
   // Global error handler — never leak stack traces or raw provider secrets (Rule 7)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

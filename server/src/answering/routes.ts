@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import type { AuthenticatedRequest } from '../auth/index.js';
 import type { CaseRepository } from '../cases/repository.js';
 import type { AnsweringService } from './service.js';
 
@@ -15,14 +16,20 @@ export function createAskRouter(deps: {
 }): Router {
   const router = Router({ mergeParams: true });
 
-  router.post('/', async (req, res, next) => {
+  router.post('/', async (req: AuthenticatedRequest, res, next) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+
       const caseId = (req.params as { id: string }).id;
       if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      const existing = await deps.caseRepo.findById(caseId);
+      const existing = await deps.caseRepo.findOwnedById(caseId, ownerUserId);
       if (!existing) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
@@ -37,7 +44,7 @@ export function createAskRouter(deps: {
         return;
       }
 
-      const response = await deps.answering.ask(caseId, parsed.data.question);
+      const response = await deps.answering.ask(caseId, parsed.data.question, ownerUserId);
       res.json(response);
     } catch (err) {
       next(err);

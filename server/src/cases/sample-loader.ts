@@ -83,7 +83,7 @@ function makeSampleError(
 }
 
 export class SampleCaseLoader {
-  private inFlightPromise: Promise<LoadSampleResult> | null = null;
+  private readonly inFlightByOwner = new Map<string, Promise<LoadSampleResult>>();
   private readonly storage: EvidenceStorage;
 
   constructor(
@@ -97,20 +97,44 @@ export class SampleCaseLoader {
     this.storage = storage ?? new LocalEvidenceStorage(cfg.uploadsDir);
   }
 
-  /**
-   * Concurrency-safe entry point:
-   * - In-process: coalesces simultaneous calls on `inFlightPromise`.
-   * - Cross-instance: acquires transaction-scoped PostgreSQL advisory locks
-   *   (`vericase:case-title:<title>` then `<case_id>`) across the entire
-   *   lookup/create/inspect/quota-insert/retry-reset DB phase.
-   */
-  loadSample(): Promise<LoadSampleResult> {
-    if (!this.inFlightPromise) {
-      this.inFlightPromise = this.executeLoad().finally(() => {
-        this.inFlightPromise = null;
-      });
+  private assertOwnerUserId(ownerUserId: string): string {
+    const trimmed = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (
+      !trimmed ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)
+    ) {
+      throw makeSampleError(
+        'A valid authenticated owner user identity is required to load the sample case.',
+        401,
+        'ERR-AUTH-REQUIRED',
+      );
     }
-    return this.inFlightPromise;
+    return trimmed;
+  }
+
+  /**
+   * Concurrency-safe per-user entry point:
+   * - Validates ownerUserId BEFORE touching filesystem, storage, or database (L-03).
+   * - In-process: coalesces simultaneous calls per ownerUserId.
+   * - Cross-instance: acquires transaction-scoped PostgreSQL advisory locks
+   *   (`vericase:case-title:<ownerUserId>:<title>` then `<case_id>`) so each user
+   *   receives their own isolated Case 042 workspace without exposing legacy rows.
+   */
+  loadSample(ownerUserId: string): Promise<LoadSampleResult> {
+    let owner: string;
+    try {
+      owner = this.assertOwnerUserId(ownerUserId);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    let existing = this.inFlightByOwner.get(owner);
+    if (!existing) {
+      existing = this.executeLoad(owner).finally(() => {
+        this.inFlightByOwner.delete(owner);
+      });
+      this.inFlightByOwner.set(owner, existing);
+    }
+    return existing;
   }
 
   private async prepareSampleFiles(): Promise<PreparedSampleFile[]> {
@@ -182,14 +206,15 @@ export class SampleCaseLoader {
 
   private async findOrCreateCaseInTx(
     client: PoolClient,
+    ownerUserId: string,
   ): Promise<{ caseRecord: CaseRecord; created: boolean }> {
     const existing = await client.query<CaseRecord>(
-      `SELECT case_id, title, description, created_at, updated_at
+      `SELECT case_id, owner_user_id, title, description, created_at, updated_at
        FROM cases
-       WHERE title = $1
+       WHERE owner_user_id = $1 AND title = $2
        ORDER BY created_at ASC
        LIMIT 1`,
-      [SAMPLE_CASE_TITLE],
+      [ownerUserId, SAMPLE_CASE_TITLE],
     );
     if (existing.rows[0]) {
       return { caseRecord: existing.rows[0], created: false };
@@ -197,10 +222,10 @@ export class SampleCaseLoader {
 
     const caseId = crypto.randomUUID();
     const inserted = await client.query<CaseRecord>(
-      `INSERT INTO cases (case_id, title, description)
-       VALUES ($1, $2, $3)
-       RETURNING case_id, title, description, created_at, updated_at`,
-      [caseId, SAMPLE_CASE_TITLE, SAMPLE_CASE_DESCRIPTION],
+      `INSERT INTO cases (case_id, title, description, owner_user_id)
+       VALUES ($1, $2, $3, $4)
+       RETURNING case_id, owner_user_id, title, description, created_at, updated_at`,
+      [caseId, SAMPLE_CASE_TITLE, SAMPLE_CASE_DESCRIPTION, ownerUserId],
     );
     return { caseRecord: inserted.rows[0], created: true };
   }
@@ -223,7 +248,7 @@ export class SampleCaseLoader {
     return res.rows[0] ?? fallback;
   }
 
-  private async executeLoad(): Promise<LoadSampleResult> {
+  private async executeLoad(ownerUserId: string): Promise<LoadSampleResult> {
     // 1. Pre-flight disk read and file validation outside the DB transaction
     const sampleFiles = await this.prepareSampleFiles();
     const maxCaseSizeBytes = this.cfg.maxCaseSizeMb * 1024 * 1024;
@@ -242,12 +267,12 @@ export class SampleCaseLoader {
 
     try {
       txOutcome = await withTransaction(this.pool, async (client) => {
-        // Lock 1: Serialize the entire Case 042 sample workflow across all server instances
+        // Lock 1: Serialize this user's Case 042 sample workflow across all server instances
         await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-          `vericase:case-title:${SAMPLE_CASE_TITLE}`,
+          `vericase:case-title:${ownerUserId}:${SAMPLE_CASE_TITLE}`,
         ]);
 
-        const { caseRecord, created } = await this.findOrCreateCaseInTx(client);
+        const { caseRecord, created } = await this.findOrCreateCaseInTx(client, ownerUserId);
         const caseId = caseRecord.case_id;
 
         // Lock 2: Serialize with per-case manual uploads (createWithinCaseQuota) in consistent order
@@ -552,7 +577,10 @@ export class SampleCaseLoader {
     let finalDocuments = txOutcome.documents;
     let finalStatus = txOutcome.status;
     if (enqueueFailureOccurred) {
-      finalDocuments = await this.docRepo.listByCase(txOutcome.caseRecord.case_id);
+      finalDocuments = await this.docRepo.listOwnedByCase(
+        txOutcome.caseRecord.case_id,
+        ownerUserId,
+      );
       finalStatus = 'PARTIAL';
     }
 

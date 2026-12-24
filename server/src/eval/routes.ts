@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
+import type { AuthenticatedRequest } from '../auth/index.js';
 import type { EvalService } from './service.js';
 
 const RunEvalBodySchema = z
@@ -19,8 +20,13 @@ export function createEvalRouter(
 ): Router {
   const router = Router();
 
-  router.post('/run', runRateLimiter, async (req, res, next) => {
+  router.post('/run', runRateLimiter, async (req: AuthenticatedRequest, res, next) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
       const parsed = RunEvalBodySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
         res.status(400).json({
@@ -36,25 +42,36 @@ export function createEvalRouter(
         return;
       }
 
-      const result = await evalService.runEvaluation(caseId);
+      const result = await evalService.runEvaluation(caseId, ownerUserId);
       res.status(200).json(result);
     } catch (err) {
       next(err);
     }
   });
 
-  router.get('/runs', async (_req, res, next) => {
+  router.get('/runs', async (req: AuthenticatedRequest, res, next) => {
     try {
-      const runs = await evalService.listRuns(20);
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const runs = await evalService.listRuns(20, ownerUserId);
       res.json({ runs });
     } catch (err) {
       next(err);
     }
   });
 
-  router.get('/runs/:runId', async (req, res, next) => {
+  router.get('/runs/:runId', async (req: AuthenticatedRequest, res, next) => {
     try {
-      if (!UuidSchema.safeParse(req.params.runId).success) {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const runId = String(req.params.runId ?? '');
+      if (!UuidSchema.safeParse(runId).success) {
         res.status(404).json({
           error_id: 'ERR-EVAL-NOT-FOUND',
           message: 'Evaluation run not found.',
@@ -62,7 +79,7 @@ export function createEvalRouter(
         return;
       }
 
-      const run = await evalService.getRun(req.params.runId);
+      const run = await evalService.getRun(runId, ownerUserId);
       if (!run) {
         res.status(404).json({
           error_id: 'ERR-EVAL-NOT-FOUND',

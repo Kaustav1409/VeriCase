@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AnsweringService, formatLocation } from '../src/answering/service.js';
 import { validateCitations, verifySupportingHighlight } from '../src/citation-gate/index.js';
 import { loadConfig } from '../src/config.js';
+import type { CaseRepository } from '../src/cases/repository.js';
 import type { DocumentRepository } from '../src/documents/repository.js';
 import type { LlmProvider } from '../src/llm-adapter/types.js';
 import type { HybridSegment } from '../src/retrieval/hybrid.js';
@@ -223,8 +224,19 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
   const seg1 = makeHybridSeg({ segment_id: 'seg-1', case_id: 'case-A', document_id: 'doc-1' });
 
   function makeService(llm: LlmProvider) {
+    const caseRepo = {
+      findOwnedById: vi.fn().mockResolvedValue({
+        case_id: 'case-A',
+        owner_user_id: 'user-A',
+        title: 'Case A',
+        description: '',
+        created_at: '2026-12-23T00:00:00.000Z',
+        updated_at: '2026-12-23T00:00:00.000Z',
+      }),
+    } as unknown as CaseRepository;
+
     const docRepo = {
-      listByCase: vi.fn().mockResolvedValue([
+      listOwnedByCase: vi.fn().mockResolvedValue([
         { document_id: 'doc-1', case_id: 'case-A', status: 'INDEXED' },
       ]),
     } as unknown as DocumentRepository;
@@ -238,7 +250,7 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
       }),
     } as unknown as HybridRetrievalService;
 
-    return new AnsweringService(docRepo, hybridRetrieval, llm, cfg);
+    return new AnsweringService(caseRepo, docRepo, hybridRetrieval, llm, cfg);
   }
 
   it('invokes exactly ONE silent retry on invalid citation and returns validated answer when retry succeeds', async () => {
@@ -260,7 +272,7 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
       });
 
     const service = makeService({ modelId: 'mock', generateGroundedAnswer });
-    const res = await service.ask('case-A', 'When did Badge #4418 exit East Lab?');
+    const res = await service.ask('case-A', 'When did Badge #4418 exit East Lab?', 'user-A');
 
     expect(generateGroundedAnswer).toHaveBeenCalledTimes(2);
     expect(generateGroundedAnswer.mock.calls[1][0].strictRetry).toBe(true);
@@ -279,7 +291,7 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
     });
 
     const service = makeService({ modelId: 'mock', generateGroundedAnswer });
-    const res = await service.ask('case-A', 'When did Badge #4418 exit East Lab?');
+    const res = await service.ask('case-A', 'When did Badge #4418 exit East Lab?', 'user-A');
 
     // Strictly 2 calls total: 1 initial + 1 silent retry (never infinite)
     expect(generateGroundedAnswer).toHaveBeenCalledTimes(2);
@@ -293,7 +305,7 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
   it('does NOT retry on infrastructure / provider errors (ERR-07) or malformed JSON (ERR-08)', async () => {
     const infraErr = vi.fn().mockRejectedValue(new Error('503 Service Unavailable'));
     const svc1 = makeService({ modelId: 'mock', generateGroundedAnswer: infraErr });
-    await expect(svc1.ask('case-A', 'When did Badge #4418 exit?')).rejects.toMatchObject({
+    await expect(svc1.ask('case-A', 'When did Badge #4418 exit?', 'user-A')).rejects.toMatchObject({
       errorId: 'ERR-07',
       statusCode: 503,
     });
@@ -301,7 +313,7 @@ describe('Step 3 — One Silent Retry & Safe Abstention in AnsweringService', ()
 
     const parseErr = vi.fn().mockRejectedValue(new SyntaxError('Bad JSON'));
     const svc2 = makeService({ modelId: 'mock', generateGroundedAnswer: parseErr });
-    await expect(svc2.ask('case-A', 'When did Badge #4418 exit?')).rejects.toMatchObject({
+    await expect(svc2.ask('case-A', 'When did Badge #4418 exit?', 'user-A')).rejects.toMatchObject({
       errorId: 'ERR-08',
       statusCode: 502,
     });

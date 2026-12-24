@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config.js';
 import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
 import { createFixedWindowRateLimiter } from '../src/middleware/rate-limit.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 function makeRateLimitedApp(opts: {
   askMax?: number;
@@ -44,6 +45,7 @@ function makeRateLimitedApp(opts: {
     cfg,
     embedder: new MockEmbeddingProvider(cfg.embeddingDim),
     llm: new MockLlmProvider(),
+    testAuthUser: cfg.nodeEnv === 'test' ? TEST_AUTH_USER : undefined,
     rateLimit: {
       enabled: true,
       nowFn: opts.nowFn,

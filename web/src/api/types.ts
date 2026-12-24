@@ -1,9 +1,39 @@
+export type UserStatus = 'ACTIVE' | 'DISABLED';
+
+export interface AuthUser {
+  user_id: string;
+  display_name: string;
+  email: string;
+  status: UserStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthSession {
+  token: string;
+  expires_at: string;
+}
+
+export interface AuthResponse {
+  user: AuthUser;
+  session: AuthSession;
+}
+
+export interface AuthMeResponse {
+  user: AuthUser;
+}
+
+export interface LogoutResponse {
+  logged_out: boolean;
+}
+
 export type DocumentStatus = 'QUEUED' | 'EXTRACTING' | 'INDEXING' | 'INDEXED' | 'FAILED';
 
 export type AnswerStatus = 'ANSWERED' | 'PARTIAL' | 'CONFLICTING' | 'ABSTAINED';
 
 export interface CaseRecord {
   case_id: string;
+  owner_user_id?: string | null;
   title: string;
   description: string;
   created_at: string;
