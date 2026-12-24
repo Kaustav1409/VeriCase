@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvalQuestionOutcome, EvalRunDetail, EvalRunListItem } from '../api/types';
 import { App } from '../App';
+import { clearAuthToken, setAuthToken } from '../auth/tokenStorage';
 import { CasesDashboard } from '../pages/CasesDashboard';
 import { EvalScoreboard } from '../pages/EvalScoreboard';
 
@@ -430,17 +431,34 @@ describe('Step 6.4 — /eval Evaluation Scoreboard', () => {
     expect(within(table).getByText(/\[ERR-07\]/)).toBeInTheDocument();
   });
 
-  it('routes directly to /eval in App.tsx', async () => {
+  it('routes directly to /eval in App.tsx when authenticated', async () => {
+    setAuthToken('tok_eval_route_test');
     window.history.pushState({}, '', '/eval');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        return mockJsonResponse({
+          user: {
+            user_id: '00000000-0000-4000-8000-000000000001',
+            display_name: 'Test Investigator',
+            email: 'test@vericase.local',
+            status: 'ACTIVE',
+            created_at: '2026-12-24T00:00:00.000Z',
+            updated_at: '2026-12-24T00:00:00.000Z',
+          },
+        });
+      }
       if (url.endsWith('/cases')) return mockJsonResponse({ cases: [] });
       if (url.endsWith('/eval/runs')) return mockJsonResponse({ runs: [] });
       return mockJsonResponse({}, 404);
     });
 
-    render(<App />);
-    expect(await screen.findByText('Case 042 Forensic Evaluation')).toBeInTheDocument();
+    try {
+      render(<App />);
+      expect(await screen.findByText('Case 042 Forensic Evaluation')).toBeInTheDocument();
+    } finally {
+      clearAuthToken();
+    }
   });
 });
 

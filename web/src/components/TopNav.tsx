@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { HealthResponse } from '../api/types';
+import { UserProfileMenu } from './UserProfileMenu';
 
 interface TopNavProps {
   activeCaseTitle?: string;
@@ -244,6 +245,8 @@ export function TopNav({
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-clue-400" aria-hidden="true" />
             <span>AI-assisted lookup — verify claims via source excerpts</span>
           </div>
+
+          <UserProfileMenu />
         </nav>
       </div>
     </header>
