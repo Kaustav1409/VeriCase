@@ -5,6 +5,7 @@ import {
   type ValidatedCitation,
   type ValidatedExcerpt,
 } from '../citation-gate/index.js';
+import type { CaseRepository } from '../cases/repository.js';
 import type { AppConfig } from '../config.js';
 import type { DocumentRepository } from '../documents/repository.js';
 import type {
@@ -165,6 +166,7 @@ export function formatLocation(
 
 export class AnsweringService {
   constructor(
+    private readonly caseRepo: CaseRepository,
     private readonly docRepo: DocumentRepository,
     private readonly hybridRetrieval: HybridRetrievalService,
     private readonly llm: LlmProvider,
@@ -221,8 +223,8 @@ export class AnsweringService {
     );
   }
 
-  async ask(caseId: string, question: string): Promise<AskResponse> {
-    const { response } = await this.askWithDiagnostics(caseId, question);
+  async ask(caseId: string, question: string, ownerUserId: string): Promise<AskResponse> {
+    const { response } = await this.askWithDiagnostics(caseId, question, ownerUserId);
     return response;
   }
 
@@ -230,9 +232,25 @@ export class AnsweringService {
    * Internal answering entrypoint that also returns retrieval & citation-gate diagnostics
    * (used by FR-22 /eval to compute Recall@K from retrieved candidates without exposing
    * internal diagnostics on the public POST /cases/:id/ask response).
+   * Requires verified ownerUserId (fails closed if omitted).
    */
-  async askWithDiagnostics(caseId: string, question: string): Promise<AskWithDiagnosticsResult> {
-    const caseDocs = await this.docRepo.listByCase(caseId);
+  async askWithDiagnostics(
+    caseId: string,
+    question: string,
+    ownerUserId: string,
+  ): Promise<AskWithDiagnosticsResult> {
+    const owner = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!owner) {
+      throw new Error('Owner user identity is required for answering.');
+    }
+
+    // Verify case ownership BEFORE document enumeration, embedding, retrieval, or generation (L-02)
+    const ownedCase = await this.caseRepo.findOwnedById(caseId, owner);
+    if (!ownedCase) {
+      throw makeAppError('Case not found.', 404, 'ERR-13');
+    }
+
+    const caseDocs = await this.docRepo.listOwnedByCase(caseId, owner);
     const indexedDocumentIds = new Set(
       caseDocs.filter((d) => d.status === 'INDEXED').map((d) => d.document_id),
     );
@@ -246,7 +264,7 @@ export class AnsweringService {
 
     let retrieval: HybridRetrievalResult;
     try {
-      retrieval = await this.hybridRetrieval.retrieve(caseId, question);
+      retrieval = await this.hybridRetrieval.retrieve(caseId, question, owner);
     } catch {
       throw makeAppError(
         'Unable to search case evidence right now. Please try again.',

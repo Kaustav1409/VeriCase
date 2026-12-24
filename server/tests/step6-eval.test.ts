@@ -22,6 +22,7 @@ import { EvalRepository } from '../src/eval/repository.js';
 import { EvalService } from '../src/eval/service.js';
 import { extractPdfPages } from '../src/ingestion/extractors.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 interface StoredEvalRun {
   run_id: string;
@@ -117,7 +118,10 @@ function createEvalInMemoryPool() {
       });
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
@@ -143,8 +147,11 @@ function createEvalInMemoryPool() {
       });
       return { rows: [], rowCount: 1 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT run_id, created_at, summary_json FROM eval_runs ORDER BY created_at DESC')) {
-      const limit = Number(params[0]);
+    if (
+      sql.startsWith('SELECT run_id, created_at, summary_json FROM eval_runs ORDER BY created_at DESC') ||
+      sql.startsWith('SELECT run_id, created_at, summary_json FROM eval_runs WHERE owner_user_id = $1')
+    ) {
+      const limit = Number(sql.includes('owner_user_id') ? params[1] : params[0]);
       const rows = [...evalRuns.values()]
         .sort(
           (a, b) =>
@@ -550,7 +557,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    const detail = await evalService.runEvaluation();
+    const detail = await evalService.runEvaluation(undefined, TEST_AUTH_USER.user_id);
 
     // Sequential order EVAL-01..EVAL-12 and 11 pacing sleeps of 1500ms
     expect(callOrder).toEqual(CASE_042_EVAL_DATASET.map((d) => d.eval_id));
@@ -573,11 +580,11 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
     expect(db.evalRuns.size).toBe(1);
     expect(db.evalResults).toHaveLength(12);
 
-    const list = await evalService.listRuns(20);
+    const list = await evalService.listRuns(20, TEST_AUTH_USER.user_id);
     expect(list).toHaveLength(1);
     expect(list[0].run_id).toBe(detail.run_id);
 
-    const fetched = await evalService.getRun(detail.run_id);
+    const fetched = await evalService.getRun(detail.run_id, TEST_AUTH_USER.user_id);
     expect(fetched?.results).toHaveLength(12);
     expect(fetched?.results[0].eval_id).toBe('EVAL-01');
   });
@@ -659,7 +666,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    const detail = await evalService.runEvaluation();
+    const detail = await evalService.runEvaluation(undefined, TEST_AUTH_USER.user_id);
     expect(detail.summary.status).toBe('COMPLETED_WITH_ERRORS');
     expect(detail.summary.error_count).toBe(1);
 
@@ -689,6 +696,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       cfg,
       embedder: new MockEmbeddingProvider(64),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     // Empty persisted history
@@ -773,11 +781,11 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    const firstRunPromise = slowEvalService.runEvaluation(readyCaseId);
+    const firstRunPromise = slowEvalService.runEvaluation(readyCaseId, TEST_AUTH_USER.user_id);
     // Yield a microtask so firstRunPromise acquires activeCaseIds lock
     await new Promise((r) => setTimeout(r, 10));
 
-    await expect(slowEvalService.runEvaluation(readyCaseId)).rejects.toMatchObject({
+    await expect(slowEvalService.runEvaluation(readyCaseId, TEST_AUTH_USER.user_id)).rejects.toMatchObject({
       statusCode: 409,
       errorId: 'ERR-EVAL-BUSY',
     });
@@ -863,11 +871,11 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    const runA = serviceA.runEvaluation(caseId);
+    const runA = serviceA.runEvaluation(caseId, TEST_AUTH_USER.user_id);
     await new Promise((r) => setTimeout(r, 10));
 
     // Instance B is blocked by PostgreSQL advisory lock with 409 ERR-EVAL-BUSY
-    await expect(serviceB.runEvaluation(caseId)).rejects.toMatchObject({
+    await expect(serviceB.runEvaluation(caseId, TEST_AUTH_USER.user_id)).rejects.toMatchObject({
       statusCode: 409,
       errorId: 'ERR-EVAL-BUSY',
     });
@@ -877,7 +885,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
 
     // Lock was released cleanly -> Instance B can now run
     expect(db.advisoryLocks.size).toBe(0);
-    const runB = await serviceB.runEvaluation(caseId);
+    const runB = await serviceB.runEvaluation(caseId, TEST_AUTH_USER.user_id);
     expect(runB.summary.status).toBe('COMPLETED');
     expect(db.evalRuns.size).toBe(2);
   });
@@ -910,7 +918,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    await expect(service.runEvaluation(caseId)).rejects.toMatchObject({
+    await expect(service.runEvaluation(caseId, TEST_AUTH_USER.user_id)).rejects.toMatchObject({
       statusCode: 503,
       errorId: 'ERR-06',
     });
@@ -964,7 +972,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    await expect(service.runEvaluation(caseId)).rejects.toMatchObject({
+    await expect(service.runEvaluation(caseId, TEST_AUTH_USER.user_id)).rejects.toMatchObject({
       statusCode: 500,
       errorId: 'ERR-EVAL-PERSIST',
     });
@@ -973,7 +981,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
 
     // Subsequent run succeeds after lock release
     saveSpy.mockRestore();
-    const retryRun = await service.runEvaluation(caseId);
+    const retryRun = await service.runEvaluation(caseId, TEST_AUTH_USER.user_id);
     expect(retryRun.summary.status).toBe('COMPLETED');
     expect(db.evalRuns.size).toBe(1);
   });
@@ -1010,7 +1018,7 @@ describe('Step 6.3 — EvalService Execution, Pacing, Errors, Busy Lock & Persis
       },
     );
 
-    const run = await service.runEvaluation(caseId);
+    const run = await service.runEvaluation(caseId, TEST_AUTH_USER.user_id);
     expect(run.summary.status).toBe('FAILED');
     expect(run.summary.error_count).toBe(3);
     expect(run.summary.passed_count).toBe(0);

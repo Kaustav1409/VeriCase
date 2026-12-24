@@ -38,24 +38,12 @@ export type QuotaCreateResult =
 export class DocumentRepository {
   constructor(private readonly db: DbExecutor) {}
 
-  async create(input: CreateDocumentInput): Promise<DocumentRecord> {
-    const documentId = crypto.randomUUID();
-    const res = await this.db.query<DocumentRecord>(
-      `INSERT INTO documents (document_id, case_id, filename, stored_name, mime_type, size_bytes, content_sha256, storage_provider, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'QUEUED')
-       RETURNING *`,
-      [
-        documentId,
-        input.caseId,
-        input.filename,
-        input.storedName,
-        input.mimeType,
-        input.sizeBytes,
-        input.contentSha256 ?? null,
-        input.storageProvider ?? 'local',
-      ],
-    );
-    return res.rows[0];
+  private assertOwnerUserId(ownerUserId: string): string {
+    const trimmed = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!trimmed) {
+      throw new Error('Owner user identity is required for document repository operations.');
+    }
+    return trimmed;
   }
 
   /**
@@ -104,33 +92,33 @@ export class DocumentRepository {
     });
   }
 
-  async listByCase(caseId: string): Promise<DocumentRecord[]> {
+  async listOwnedByCase(caseId: string, ownerUserId: string): Promise<DocumentRecord[]> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const res = await this.db.query<DocumentRecord>(
-      `SELECT * FROM documents
-       WHERE case_id = $1
-       ORDER BY uploaded_at DESC`,
-      [caseId],
+      `SELECT d.*
+       FROM documents d
+       INNER JOIN cases c ON c.case_id = d.case_id
+       WHERE d.case_id = $1 AND c.owner_user_id = $2
+       ORDER BY d.uploaded_at DESC`,
+      [caseId, owner],
     );
     return res.rows;
   }
 
-  async findById(caseId: string, documentId: string): Promise<DocumentRecord | null> {
+  async findOwnedById(
+    caseId: string,
+    documentId: string,
+    ownerUserId: string,
+  ): Promise<DocumentRecord | null> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const res = await this.db.query<DocumentRecord>(
-      `SELECT * FROM documents
-       WHERE case_id = $1 AND document_id = $2`,
-      [caseId, documentId],
+      `SELECT d.*
+       FROM documents d
+       INNER JOIN cases c ON c.case_id = d.case_id
+       WHERE d.case_id = $1 AND d.document_id = $2 AND c.owner_user_id = $3`,
+      [caseId, documentId, owner],
     );
     return res.rows[0] ?? null;
-  }
-
-  async countIndexed(caseId: string): Promise<number> {
-    const res = await this.db.query<{ count: number }>(
-      `SELECT COUNT(*)::int AS count
-       FROM documents
-       WHERE case_id = $1 AND status = 'INDEXED'`,
-      [caseId],
-    );
-    return res.rows[0]?.count ?? 0;
   }
 
   async updateStatus(
@@ -203,29 +191,25 @@ export class DocumentRepository {
     };
   }
 
-  async listStoredNamesByCase(caseId: string): Promise<string[]> {
+  /**
+   * Atomic owner-scoped document deletion (eliminates TOCTOU between ownership check and delete).
+   * Verifies `cases.owner_user_id = $3` in the same SQL statement that deletes the document.
+   */
+  async deleteOwnedAndReturn(
+    caseId: string,
+    documentId: string,
+    ownerUserId: string,
+  ): Promise<{ stored_name: string } | null> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     const res = await this.db.query<{ stored_name: string }>(
-      `SELECT stored_name FROM documents
-       WHERE case_id = $1`,
-      [caseId],
-    );
-    return res.rows.map((r) => r.stored_name);
-  }
-
-  async delete(caseId: string, documentId: string): Promise<boolean> {
-    const res = await this.db.query(
-      `DELETE FROM documents WHERE case_id = $1 AND document_id = $2`,
-      [caseId, documentId],
-    );
-    return (res.rowCount ?? 0) > 0;
-  }
-
-  async deleteAndReturn(caseId: string, documentId: string): Promise<{ stored_name: string } | null> {
-    const res = await this.db.query<{ stored_name: string }>(
-      `DELETE FROM documents
-       WHERE case_id = $1 AND document_id = $2
-       RETURNING stored_name`,
-      [caseId, documentId],
+      `DELETE FROM documents d
+       USING cases c
+       WHERE d.case_id = c.case_id
+         AND d.case_id = $1
+         AND d.document_id = $2
+         AND c.owner_user_id = $3
+       RETURNING d.stored_name`,
+      [caseId, documentId, owner],
     );
     return res.rows[0] ?? null;
   }

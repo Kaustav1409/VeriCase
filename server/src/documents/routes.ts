@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import multer from 'multer';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import type { AuthenticatedRequest } from '../auth/index.js';
 import type { CaseRepository } from '../cases/repository.js';
 import type { AppConfig } from '../config.js';
 import type { IngestionQueue } from '../ingestion/queue.js';
@@ -72,37 +73,55 @@ export function createDocumentsRouter(deps: {
     });
   };
 
-  router.get('/', async (req, res, next) => {
+  // Authorize parent case ownership BEFORE Multer buffers multipart uploads in memory (M-02 / L-01)
+  const verifyOwnedCaseMiddleware = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({
+          error_id: 'ERR-AUTH-REQUIRED',
+          message: 'Authentication required. Please sign in.',
+        });
+        return;
+      }
       const caseId = (req.params as { id: string }).id;
       if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      const existing = await deps.caseRepo.findById(caseId);
+      const existing = await deps.caseRepo.findOwnedById(caseId, ownerUserId);
       if (!existing) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      const documents = await deps.docRepo.listByCase(caseId);
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  router.get('/', verifyOwnedCaseMiddleware, async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const ownerUserId = req.authUser!.user_id;
+      const caseId = (req.params as { id: string }).id;
+      const documents = await deps.docRepo.listOwnedByCase(caseId, ownerUserId);
       res.json({ documents });
     } catch (err) {
       next(err);
     }
   });
 
-  router.post('/', handleUploadMiddleware, async (req, res, next) => {
-    try {
-      const caseId = (req.params as { id: string }).id;
-      if (!UuidSchema.safeParse(caseId).success) {
-        res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
-        return;
-      }
-      const existing = await deps.caseRepo.findById(caseId);
-      if (!existing) {
-        res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
-        return;
-      }
+  router.post(
+    '/',
+    verifyOwnedCaseMiddleware,
+    handleUploadMiddleware,
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const caseId = (req.params as { id: string }).id;
 
       const files = (req.files as Express.Multer.File[] | undefined) ?? [];
       if (files.length === 0) {
@@ -167,7 +186,11 @@ export function createDocumentsRouter(deps: {
         try {
           await storage.putObject(storedName, file.buffer, validation.canonicalMime);
         } catch {
-          await deps.docRepo.delete(caseId, quotaRes.document.document_id);
+          await deps.docRepo.deleteOwnedAndReturn(
+            caseId,
+            quotaRes.document.document_id,
+            req.authUser!.user_id,
+          );
           results.push({
             filename: validation.safeFilename,
             status: 'REJECTED',
@@ -203,15 +226,26 @@ export function createDocumentsRouter(deps: {
    * Retries a FAILED document strictly within the active case, resetting status atomically
    * from FAILED -> QUEUED and preventing duplicate concurrent processing.
    */
-  router.post('/:docId/retry', async (req, res, next) => {
+  router.post('/:docId/retry', async (req: AuthenticatedRequest, res, next) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
       const { id: caseId, docId } = req.params as { id: string; docId: string };
       if (!UuidSchema.safeParse(caseId).success || !UuidSchema.safeParse(docId).success) {
         res.status(404).json({ error_id: 'ERR-14', message: 'Document not found in this case.' });
         return;
       }
 
-      const doc = await deps.docRepo.findById(caseId, docId);
+      const ownedCase = await deps.caseRepo.findOwnedById(caseId, ownerUserId);
+      if (!ownedCase) {
+        res.status(404).json({ error_id: 'ERR-14', message: 'Document not found in this case.' });
+        return;
+      }
+
+      const doc = await deps.docRepo.findOwnedById(caseId, docId, ownerUserId);
       if (!doc) {
         res.status(404).json({ error_id: 'ERR-14', message: 'Document not found in this case.' });
         return;
@@ -284,14 +318,20 @@ export function createDocumentsRouter(deps: {
     }
   });
 
-  router.delete('/:docId', async (req, res, next) => {
+  router.delete('/:docId', async (req: AuthenticatedRequest, res, next) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
       const { id: caseId, docId } = req.params as { id: string; docId: string };
       if (!UuidSchema.safeParse(caseId).success || !UuidSchema.safeParse(docId).success) {
         res.status(404).json({ error_id: 'ERR-14', message: 'Document not found in this case.' });
         return;
       }
-      const deleted = await deps.docRepo.deleteAndReturn(caseId, docId);
+      // Atomic owner-scoped delete eliminates TOCTOU between ownership check and deletion (L-03)
+      const deleted = await deps.docRepo.deleteOwnedAndReturn(caseId, docId, ownerUserId);
       if (!deleted) {
         res.status(404).json({ error_id: 'ERR-14', message: 'Document not found in this case.' });
         return;

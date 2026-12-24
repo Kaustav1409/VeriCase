@@ -13,6 +13,7 @@ import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { validateUploadedFile } from '../src/ingestion/validator.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
 import { buildTestPdf } from './pdf-fixture.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 /**
  * Builds a minimal PDF with an /Encrypt dictionary so pdfjs-dist rejects it as password-protected.
@@ -108,12 +109,19 @@ function createStep4InMemoryPool() {
       docs.set(row.document_id, row);
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const rows = d && d.case_id === String(params[0]) ? [d] : [];
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
@@ -161,7 +169,10 @@ function createStep4InMemoryPool() {
       }
       return { rows: [], rowCount: d ? 1 : 0 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name')) {
+    if (
+      sql.startsWith('DELETE FROM documents WHERE case_id = $1 AND document_id = $2 RETURNING stored_name') ||
+      sql.startsWith('DELETE FROM documents d USING cases c')
+    ) {
       const d = docs.get(String(params[1]));
       if (!d || d.case_id !== String(params[0])) return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
       docs.delete(d.document_id);
@@ -319,6 +330,7 @@ describe('Step 4 — Queue, 50 MB Case Quota, Retry Endpoint, Recovery & Disk Cl
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -398,6 +410,7 @@ describe('Step 4 — Queue, 50 MB Case Quota, Retry Endpoint, Recovery & Disk Cl
       embedder: flakyEmbedder,
       llm: new MockLlmProvider(),
       ingestionBackoffBaseMs: 0,
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 

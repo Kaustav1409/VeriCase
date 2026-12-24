@@ -6,6 +6,7 @@ import { loadConfig } from '../src/config.js';
 import { createPool, withTransaction } from '../src/db/pool.js';
 import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 describe('Upgrade 2 Phase 1 — Security Headers & Pool Error Handling', () => {
   afterEach(() => {
@@ -27,6 +28,7 @@ describe('Upgrade 2 Phase 1 — Security Headers & Pool Error Handling', () => {
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     // Allowed origin on /health

@@ -11,6 +11,7 @@ import { chunkPlainText } from '../src/ingestion/chunker.js';
 import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { buildUserPrompt } from '../src/llm-adapter/gemini.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 import type { LlmProvider } from '../src/llm-adapter/types.js';
 
 interface StoredCase {
@@ -149,6 +150,10 @@ function createInMemoryPool(): Pool {
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
 
+    if (sql.startsWith('SELECT case_id FROM cases WHERE case_id = $1')) {
+      const c = cases.get(String(params[0]));
+      return { rows: (c ? [{ case_id: c.case_id }] : []) as unknown as T[], rowCount: c ? 1 : 0 } as QueryResult<T>;
+    }
     if (sql.startsWith('DELETE FROM cases WHERE case_id = $1')) {
       const id = String(params[0]);
       const existed = cases.delete(id);
@@ -176,13 +181,20 @@ function createInMemoryPool(): Pool {
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
 
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const match = d && d.case_id === String(params[0]) ? [d] : [];
       return { rows: match as unknown as T[], rowCount: match.length } as QueryResult<T>;
     }
 
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const match = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: match as unknown as T[], rowCount: match.length } as QueryResult<T>;
     }
@@ -374,6 +386,7 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: mockLlm,
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const caseARes = await request(app)
@@ -457,6 +470,7 @@ describe('Steps 1 & 2 — Hybrid Retrieval, Layered Abstention & Vertical Slice'
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: customLlm,
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const cRes = await request(app).post('/cases').send({ title: 'Error & Safety Case' }).expect(201);

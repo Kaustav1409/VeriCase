@@ -61,16 +61,28 @@ export class EvalService {
     this.llmModelId = opts.llmModelId;
   }
 
-  private async resolveTargetCase(requestedCaseId?: string): Promise<CaseRecord> {
+  private assertOwnerUserId(ownerUserId: string): string {
+    const trimmed = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
+    if (!trimmed) {
+      throw new Error('Owner user identity is required for evaluation operations.');
+    }
+    return trimmed;
+  }
+
+  private async resolveTargetCase(
+    ownerUserId: string,
+    requestedCaseId?: string,
+  ): Promise<CaseRecord> {
+    const owner = this.assertOwnerUserId(ownerUserId);
     if (requestedCaseId) {
-      const found = await this.caseRepo.findById(requestedCaseId);
+      const found = await this.caseRepo.findOwnedById(requestedCaseId, owner);
       if (!found) {
         throw makeEvalError('Case not found.', 404, 'ERR-13');
       }
       return found;
     }
 
-    const cases = await this.caseRepo.list();
+    const cases = await this.caseRepo.listByOwner(owner);
     const sampleCase = cases.find((c) => c.title === SAMPLE_CASE_TITLE);
     if (!sampleCase) {
       throw makeEvalError(
@@ -82,8 +94,8 @@ export class EvalService {
     return sampleCase;
   }
 
-  private async assertCaseIndexedAndReady(caseId: string): Promise<void> {
-    const docs = await this.docRepo.listByCase(caseId);
+  private async assertCaseIndexedAndReady(caseId: string, ownerUserId: string): Promise<void> {
+    const docs = await this.docRepo.listOwnedByCase(caseId, ownerUserId);
     const indexedNames = new Set(
       docs.filter((d) => d.status === 'INDEXED').map((d) => d.filename),
     );
@@ -153,11 +165,15 @@ export class EvalService {
     }
   }
 
-  async runEvaluation(requestedCaseId?: string): Promise<EvalRunDetail> {
-    const targetCase = await this.resolveTargetCase(requestedCaseId);
+  async runEvaluation(
+    requestedCaseId: string | undefined,
+    ownerUserId: string,
+  ): Promise<EvalRunDetail> {
+    const owner = this.assertOwnerUserId(ownerUserId);
+    const targetCase = await this.resolveTargetCase(owner, requestedCaseId);
     const caseId = targetCase.case_id;
 
-    await this.assertCaseIndexedAndReady(caseId);
+    await this.assertCaseIndexedAndReady(caseId, owner);
 
     if (this.activeCaseIds.has(caseId)) {
       throw makeEvalError(
@@ -197,6 +213,7 @@ export class EvalService {
           const { response, diagnostics } = await this.answering.askWithDiagnostics(
             caseId,
             item.question,
+            owner,
           );
           const latencyMs = Math.max(0, this.nowFn() - qStart);
 
@@ -283,7 +300,7 @@ export class EvalService {
       };
 
       try {
-        return await this.evalRepo.saveRun(runId, summary, outcomes);
+        return await this.evalRepo.saveRun(runId, summary, outcomes, owner);
       } catch {
         throw makeEvalError(
           'Evaluation finished but failed to persist results to the database.',
@@ -297,11 +314,13 @@ export class EvalService {
     }
   }
 
-  async listRuns(limit = 20): Promise<EvalRunListItem[]> {
-    return this.evalRepo.listRuns(limit);
+  async listRuns(limit: number, ownerUserId: string): Promise<EvalRunListItem[]> {
+    const owner = this.assertOwnerUserId(ownerUserId);
+    return this.evalRepo.listRunsByOwner(owner, limit);
   }
 
-  async getRun(runId: string): Promise<EvalRunDetail | null> {
-    return this.evalRepo.getRunById(runId);
+  async getRun(runId: string, ownerUserId: string): Promise<EvalRunDetail | null> {
+    const owner = this.assertOwnerUserId(ownerUserId);
+    return this.evalRepo.getOwnedRunById(runId, owner);
   }
 }

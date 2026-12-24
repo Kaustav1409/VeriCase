@@ -35,7 +35,7 @@ describe.skipIf(!RUN_LIVE)('Task 2.4 — Live Neon PostgreSQL Hybrid Retrieval I
   afterAll(async () => {
     // Cleanup strictly targets ONLY the temporary cases created by this test run
     for (const id of createdCaseIds) {
-      await caseRepo.delete(id);
+      await caseRepo.deleteOwned(id, '00000000-0000-4000-8000-000000000001');
     }
     await pool.end();
     await fs.rm(tmpUploads, { recursive: true, force: true });
@@ -102,7 +102,7 @@ describe.skipIf(!RUN_LIVE)('Task 2.4 — Live Neon PostgreSQL Hybrid Retrieval I
     for (const tokenQuery of ['Badge #4418', '22:14:09', '192.168.1.44', 'ERR_5042']) {
       const ftsQ = buildFtsQuery(tokenQuery);
       expect(ftsQ).not.toBeNull();
-      const hits = await retrievalRepo.searchByFullText(caseAId, ftsQ!, 10);
+      const hits = await retrievalRepo.searchByFullText(caseAId, ftsQ!, 10, '00000000-0000-4000-8000-000000000001');
       expect(hits.length).toBeGreaterThanOrEqual(1);
       expect(hits[0].case_id).toBe(caseAId);
     }

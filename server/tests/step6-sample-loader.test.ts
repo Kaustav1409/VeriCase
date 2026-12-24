@@ -10,6 +10,7 @@ import { loadConfig } from '../src/config.js';
 import { MockEmbeddingProvider } from '../src/embedding-adapter/mock.js';
 import type { IngestionQueue } from '../src/ingestion/queue.js';
 import { MockLlmProvider } from '../src/llm-adapter/mock.js';
+import { TEST_AUTH_USER } from './test-auth.js';
 
 interface StoredCase {
   case_id: string;
@@ -145,13 +146,17 @@ function createSampleLoaderInMemoryPool() {
       }
       return { rows: [], rowCount: 0 } as unknown as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT case_id, title, description, created_at, updated_at FROM cases WHERE title = $1')) {
-      const target = String(params[0]);
+    if (sql.startsWith('SELECT case_id, owner_user_id, title, description, created_at, updated_at FROM cases WHERE owner_user_id = $1 AND title = $2')) {
+      const target = String(params[1]);
       const matched = [...cases.values()]
         .filter((c) => c.title === target)
         .sort((a, b) => a.created_at.localeCompare(b.created_at));
       const rows = matched.length > 0 ? [matched[0]] : [];
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
+    }
+    if (sql.startsWith('SELECT case_id FROM cases WHERE case_id = $1')) {
+      const c = cases.get(String(params[0]));
+      return { rows: (c ? [{ case_id: c.case_id }] : []) as unknown as T[], rowCount: c ? 1 : 0 } as QueryResult<T>;
     }
     if (sql.startsWith('INSERT INTO cases')) {
       const now = new Date().toISOString();
@@ -222,12 +227,19 @@ function createSampleLoaderInMemoryPool() {
       docs.set(row.document_id, row);
       return { rows: [row as unknown as T], rowCount: 1 } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1 AND document_id = $2') ||
+      (sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c') &&
+        sql.includes('d.document_id = $2'))
+    ) {
       const d = docs.get(String(params[1]));
       const rows = d && d.case_id === String(params[0]) ? [d] : [];
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
-    if (sql.startsWith('SELECT * FROM documents WHERE case_id = $1')) {
+    if (
+      sql.startsWith('SELECT * FROM documents WHERE case_id = $1') ||
+      sql.startsWith('SELECT d.* FROM documents d INNER JOIN cases c')
+    ) {
       const rows = [...docs.values()].filter((d) => d.case_id === String(params[0]));
       return { rows: rows as unknown as T[], rowCount: rows.length } as QueryResult<T>;
     }
@@ -360,6 +372,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -410,6 +423,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -444,6 +458,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const res = await request(app).post('/cases/load-sample');
@@ -475,6 +490,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg: cfgAllBad,
       embedder: new MockEmbeddingProvider(cfgAllBad.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const resAllBad = await request(appAllBad).post('/cases/load-sample');
@@ -502,6 +518,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg: cfgPartial,
       embedder: new MockEmbeddingProvider(cfgPartial.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queuePartial = appPartial.locals.ingestionQueue as IngestionQueue;
 
@@ -535,6 +552,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg: tinyQuotaCfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const res = await request(app).post('/cases/load-sample');
@@ -559,6 +577,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -614,12 +633,14 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const appB = createApp({
       pool: sharedDb.pool,
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
 
     const [resA, resB] = await Promise.all([
@@ -651,6 +672,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 
@@ -719,6 +741,7 @@ describe('Step 6.2 — POST /cases/load-sample (Idempotent Case 042 Loader)', ()
       cfg,
       embedder: new MockEmbeddingProvider(cfg.embeddingDim),
       llm: new MockLlmProvider(),
+      testAuthUser: TEST_AUTH_USER,
     });
     const queue = app.locals.ingestionQueue as IngestionQueue;
 

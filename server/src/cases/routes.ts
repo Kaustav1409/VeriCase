@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import type { AuthenticatedRequest } from '../auth/index.js';
 import type { DocumentRepository } from '../documents/repository.js';
 import type { IngestionQueue } from '../ingestion/queue.js';
 import { safeUnlinkStoredFile } from '../ingestion/storage.js';
@@ -40,8 +41,13 @@ export function createCasesRouter(
 ): Router {
   const router = Router();
 
-  router.post('/', async (req, res, next) => {
+  router.post('/', async (req: AuthenticatedRequest, res, next) => {
     try {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
       const parsed = CreateCaseSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -50,16 +56,26 @@ export function createCasesRouter(
         });
         return;
       }
-      const created = await caseRepo.create(parsed.data.title, parsed.data.description);
+      // Always derive owner from verified req.authUser — never from request body
+      const created = await caseRepo.createOwned(
+        ownerUserId,
+        parsed.data.title,
+        parsed.data.description,
+      );
       res.status(201).json(created);
     } catch (err) {
       next(err);
     }
   });
 
-  router.get('/', async (_req, res, next) => {
+  router.get('/', async (req: AuthenticatedRequest, res, next) => {
     try {
-      const cases = await caseRepo.list();
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const cases = await caseRepo.listByOwner(ownerUserId);
       res.json({ cases });
     } catch (err) {
       next(err);
@@ -68,9 +84,14 @@ export function createCasesRouter(
 
   // Registered before /:id so "load-sample" is never matched as a case UUID
   if (sampleLoader) {
-    router.post('/load-sample', async (_req, res, next) => {
+    router.post('/load-sample', async (req: AuthenticatedRequest, res, next) => {
       try {
-        const result = await sampleLoader.loadSample();
+        const ownerUserId = req.authUser?.user_id;
+        if (!ownerUserId) {
+          res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+          return;
+        }
+        const result = await sampleLoader.loadSample(ownerUserId);
         res.status(result.httpStatus).json({
           status: result.status,
           already_loaded: result.already_loaded,
@@ -85,13 +106,19 @@ export function createCasesRouter(
     });
   }
 
-  router.get('/:id', async (req, res, next) => {
+  router.get('/:id', async (req: AuthenticatedRequest, res, next) => {
     try {
-      if (!UuidSchema.safeParse(req.params.id).success) {
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const caseId = String(req.params.id ?? '');
+      if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
-      const found = await caseRepo.findById(req.params.id);
+      const found = await caseRepo.findOwnedById(caseId, ownerUserId);
       if (!found) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
@@ -102,9 +129,14 @@ export function createCasesRouter(
     }
   });
 
-  router.patch('/:id', async (req, res, next) => {
+  router.patch('/:id', async (req: AuthenticatedRequest, res, next) => {
     try {
-      const caseId = req.params.id;
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const caseId = String(req.params.id ?? '');
       if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
@@ -117,7 +149,7 @@ export function createCasesRouter(
         });
         return;
       }
-      const updated = await caseRepo.update(caseId, parsed.data);
+      const updated = await caseRepo.updateOwned(caseId, ownerUserId, parsed.data);
       if (!updated) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
@@ -128,33 +160,42 @@ export function createCasesRouter(
     }
   });
 
-  router.delete('/:id', async (req, res, next) => {
+  router.delete('/:id', async (req: AuthenticatedRequest, res, next) => {
     try {
-      const caseId = req.params.id;
+      const ownerUserId = req.authUser?.user_id;
+      if (!ownerUserId) {
+        res.status(401).json({ error_id: 'ERR-AUTH-REQUIRED', message: 'Authentication required. Please sign in.' });
+        return;
+      }
+      const caseId = String(req.params.id ?? '');
       if (!UuidSchema.safeParse(caseId).success) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
       }
 
-      // Cancel pending (not yet in-flight) queued jobs for this case
-      if (cleanupDeps) {
-        cleanupDeps.queue.cancelCase(caseId);
-      }
-
-      // Atomically read stored_names and delete the case under pg_advisory_xact_lock(hashtext(caseId))
+      // Atomically verify ownership, read stored_names, and delete the case under advisory lock
       let deleted: boolean;
       let storedNames: string[] = [];
       if (cleanupDeps) {
-        const resDel = await caseRepo.deleteWithStoredNames(cleanupDeps.pool, caseId);
+        const resDel = await caseRepo.deleteOwnedWithStoredNames(
+          cleanupDeps.pool,
+          caseId,
+          ownerUserId,
+        );
         deleted = resDel.deleted;
         storedNames = resDel.storedNames;
       } else {
-        deleted = await caseRepo.delete(caseId);
+        deleted = await caseRepo.deleteOwned(caseId, ownerUserId);
       }
 
       if (!deleted) {
         res.status(404).json({ error_id: 'ERR-13', message: 'Case not found.' });
         return;
+      }
+
+      // Cancel pending queued jobs ONLY after ownership & deletion succeeded
+      if (cleanupDeps) {
+        cleanupDeps.queue.cancelCase(caseId);
       }
 
       // Safely remove stored objects belonging to this case; surface any real cleanup failure as ERR-12
